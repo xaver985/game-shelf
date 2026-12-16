@@ -1,6 +1,6 @@
 {
   "name": "gameshelf-mcp",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -8,10 +8,34 @@
     "node": ">=22.13"
   },
   "scripts": {
-    "deploy": "node scripts/deploy.mjs",
+    "deploy": "node scripts/dispatch.mjs",
     "test": "node tests.mjs && node --test test/*.test.mjs",
     "start": "node --env-file-if-exists=.env src/stdio.mjs",
     "login": "node --env-file-if-exists=.env login.mjs",
-    "smoke": "node --env-file-if-exists=.env smoke.mjs"
+    "smoke": "node --env-file-if-exists=.env smoke.mjs",
+    "deploy:managed": "node scripts/deploy.mjs",
+    "deploy:button": "wrangler d1 migrations apply DB --remote && wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "4.65.0"
+  },
+  "cloudflare": {
+    "bindings": {
+      "DB": {
+        "description": "Create a new private D1 database. Leave the binding name as DB."
+      },
+      "ACCESS_AUD": {
+        "description": "Paste the Application Audience (AUD) Tag from your owner-only Cloudflare Access app."
+      },
+      "ACCESS_TEAM_DOMAIN": {
+        "description": "Your Zero Trust team domain, e.g. my-team.cloudflareaccess.com, without https://."
+      },
+      "PUBLIC_ORIGIN": {
+        "description": "Exact HTTPS origin of the protected hostname, no trailing slash. Add the custom domain after deploy."
+      },
+      "VAULT_KEY": {
+        "description": "Generate 64 random letters and digits with a password manager. Save a private backup. Never reuse a sample or change an existing vault key."
+      }
+    }
   }
 }

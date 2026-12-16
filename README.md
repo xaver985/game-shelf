@@ -1,4 +1,4 @@
-# GameShelf MCP · 1.0.0
+# GameShelf MCP · 1.1.0
 
 [中文说明](README.zh-CN.md) · [Download](https://github.com/xaver985/game-shelf/releases/latest) · [Test results](https://github.com/xaver985/game-shelf/actions/workflows/test.yml)
 

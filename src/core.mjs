@@ -164,7 +164,7 @@ export async function rpc(q,env,send=fetch){
     case "initialize":{
       const v=q.params?.protocolVersion;
       return ok({protocolVersion:["2025-03-26","2025-06-18","2025-11-25"].includes(v)?v:"2025-11-25",
-        capabilities:{tools:{}},serverInfo:{name:"gameshelf-mcp",version:"1.0.0"}});
+        capabilities:{tools:{}},serverInfo:{name:"gameshelf-mcp",version:"1.1.0"}});
     }
     case "ping": return ok({});
     case "tools/list": return ok({tools});

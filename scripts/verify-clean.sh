@@ -12,9 +12,14 @@ npm test
 node --check smoke.mjs
 node --check login.mjs
 node --check src/stdio.mjs
-npm install --no-save --package-lock=false wrangler@4.65.0
+npm install --no-save --package-lock=false
 export PATH="$PWD/node_modules/.bin:$PATH"
 export WRANGLER_SEND_METRICS=false
+npm run deploy -- --dry-run
+wrangler d1 migrations apply DB --local
+wrangler d1 migrations apply DB --local
+wrangler d1 execute DB --local --command 'SELECT count(*) FROM vault'
+wrangler deploy --dry-run -c wrangler.legacy.toml
 cat > .env.deploy <<EOF
 WORKER_NAME=gameshelf-test
 ACCESS_TEAM_DOMAIN=test.cloudflareaccess.com
@@ -28,7 +33,7 @@ wrangler secret list --help | grep -q -- '--format'
 sed 's/replace-with-d1-id/00000000-0000-4000-8000-000000000000/' wrangler.access.example.toml > wrangler.access.toml
 wrangler d1 execute DB --local -c wrangler.access.toml --file schema.sql
 wrangler d1 execute DB --local -c wrangler.access.toml --command 'SELECT count(*) FROM vault'
-wrangler dev -c wrangler.access.toml --local --port 8787 > worker.log 2>&1 &
+wrangler dev -c wrangler.toml --local --port 8787 > worker.log 2>&1 &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true' EXIT
 for i in {1..30}; do

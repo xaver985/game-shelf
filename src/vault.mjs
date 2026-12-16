@@ -3,7 +3,8 @@ const encode=b=>btoa(String.fromCharCode(...new Uint8Array(b)));
 const decode=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 export async function vault(env){
   const db=env.DB;
-  const key=await crypto.subtle.importKey("raw",decode(env.VAULT_KEY),"AES-GCM",false,["encrypt","decrypt"]);
+  const raw=await vaultBytes(env.VAULT_KEY);
+  const key=await crypto.subtle.importKey("raw",raw,"AES-GCM",false,["encrypt","decrypt"]);
   async function seal(name,data){
     const iv=crypto.getRandomValues(new Uint8Array(12));
     const value=await crypto.subtle.encrypt({name:"AES-GCM",iv,additionalData:bytes(name)},key,bytes(JSON.stringify(data)));
@@ -27,4 +28,13 @@ export async function vault(env){
     finally{await db.prepare("DELETE FROM vault WHERE name='lock' AND value=?").bind(owner).run();}
   }
   return {get,put,take,remove,lock,read:()=>get("token"),write:t=>put("token",t)};
+}
+
+// v1.0 used base64. The second format is a high-entropy machine-generated
+// secret that mobile password managers can create without a terminal.
+export async function vaultBytes(value){
+  if(typeof value==="string"&&/^[A-Za-z0-9]{64}$/.test(value))
+    return new Uint8Array(await crypto.subtle.digest("SHA-256",bytes("GameShelf/v1/"+value)));
+  if(typeof value==="string"&&/^[a-zA-Z0-9+/]{43}=?$/.test(value))return decode(value);
+  throw Error("Invalid VAULT_KEY");
 }

@@ -1,4 +1,4 @@
-# GameShelf MCP 1.0.0
+# GameShelf MCP 1.1.0
 
 供个人自托管的只读游戏查询工具。数据来自 Steam 和 [IsThereAnyDeal](https://isthereanydeal.com/)。项目与 ITAD、Valve 均无官方关联。
 

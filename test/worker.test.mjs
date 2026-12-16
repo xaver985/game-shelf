@@ -193,3 +193,25 @@ test("ITAD callback reports safe stage codes and never echoes the URL, secret or
     }
   }finally{globalThis.fetch=old;}
 });
+
+test("setup diagnostics are owner-only and do not echo secrets",async()=>{
+  const env=config(),ctx={access:{aud:env.ACCESS_AUD}};
+  const request=()=>new Request(origin+"/setup");
+  env.VAULT_KEY="invalid-secret";
+  assert.equal((await worker.fetch(request(),env,{})).status,401);
+  const r=await worker.fetch(request(),env,ctx);
+  assert.equal(r.status,503);
+  const html=await r.text();
+  assert.match(html,/VAULT_KEY/);
+  assert(!html.includes(env.VAULT_KEY));
+  env.VAULT_KEY=crypto.randomUUID().replaceAll("-","").repeat(2);
+  const v=await vault(env);
+  await v.put("config",{STEAM_API_KEY:"hidden-fixture"});
+  const ok=await (await worker.fetch(request(),env,ctx)).text();
+  assert.match(ok,/还需填写 4 项/);
+  assert(!ok.includes("hidden-fixture"));
+  env.VAULT_KEY=Buffer.alloc(32,77).toString("base64");
+  assert.equal((await worker.fetch(request(),env,ctx)).status,503);
+  env.db.exec("DROP TABLE vault");
+  assert.match(await (await worker.fetch(request(),env,ctx)).text(),/DB 绑定/);
+});

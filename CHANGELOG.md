@@ -1,3 +1,11 @@
+# GameShelf MCP 1.1.0
+
+Deploy a private Worker from the [mobile setup guide](DEPLOY.md). The managed template requests its D1 binding and applies migrations before publishing. Configure owner-only Access, Managed OAuth, and a custom hostname separately.
+
+- Guided setup checks Access, vault key format and D1 readability.
+- Existing 32-byte base64 keys still work. Retain your database and key when upgrading. The button is intended for new installs.
+- Local users should copy local.example.env to .env. The legacy bearer configuration moved to wrangler.legacy.toml. Existing .env.deploy installations can keep using npm run deploy.
+
 # GameShelf MCP 1.0.0
 
 A read-only Steam and IsThereAnyDeal assistant for a single owner. Run locally over stdio or deploy a private Cloudflare Worker.

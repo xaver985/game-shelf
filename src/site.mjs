@@ -8,31 +8,47 @@ const headers={"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-sto
  "X-Content-Type-Options":"nosniff"};
 const page=(html,status=200)=>new Response(`<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>GameShelf MCP</title>
 <style>body{background:#10191e;color:#edf5f8;font:16px/1.6 system-ui;margin:4vh auto;padding:20px;max-width:500px}input,button{display:block;box-sizing:border-box;width:100%;padding:12px;border:1px solid #50717a;border-radius:8px;margin:4px 0 14px;font:inherit}button{background:#95e8c9;color:#132823;font-weight:600}a{color:#95e8c9}section{padding:16px;background:#1b2b33;border-radius:12px;margin:16px 0}small{color:#bcd5de}body{margin:0 auto;padding:24px 16px 48px;overflow-wrap:anywhere;color-scheme:dark}h1{margin:6px 0 14px;font-size:1.8rem}h2{font-size:1.1rem;margin:0 0 10px;color:#95e8c9}label{display:block;margin-top:12px}code{display:block;padding:10px;background:#10191e;border-radius:6px;user-select:all;font-size:.9rem}input{background:#10191e;color:inherit}input:focus,button:focus,a:focus{outline:3px solid #f4cb76;outline-offset:2px}button{min-height:48px;cursor:pointer}details{margin:10px 0}summary{padding:8px 0;cursor:pointer}section{border:1px solid #2e444e}small{font-size:.875rem}</style>
-<small>GAMESHELF / 1.0.0</small><h1>个人游戏库</h1>${html}</html>`,{status,headers});
+<small>GAMESHELF / 1.1.0</small><h1>个人游戏库</h1>${html}</html>`,{status,headers});
 const back='<p><a href="/setup">返回配置页</a></p>';
 const redirect=url=>new Response(null,{status:303,headers:{...headers,Location:url}});
 const fields=["STEAM_ID64","STEAM_API_KEY","ITAD_API_KEY","ITAD_CLIENT_ID","ITAD_CLIENT_SECRET"];
 export async function site(req,env,mcp){
   const url=new URL(req.url),path=url.pathname,origin=env.PUBLIC_ORIGIN;
   const redirect_uri=origin+"/itad/callback";
-  const store=await vault(env);
-  const config=(await store.get("config"))||{};
+  // Only reachable after the Worker's Access verification.
+  const setupRequest=req.method==="GET"&&(path==="/"||path==="/setup");
+  const problem=message=>page("<section><h2>部署检查未通过</h2>"+message+"</section>"+back,503);
+  let store,config;
+  try{store=await vault(env);}catch(e){
+    if(!setupRequest)throw e;
+    return problem("请在 Worker 的 Secrets 中设置 VAULT_KEY。新部署可使用密码管理器生成的 64 位随机字母数字串。已有数据库请恢复原密钥。");
+  }
+  try{config=(await store.get("config"))||{};}catch(e){
+    if(!setupRequest)throw e;
+    return problem("无法读取配置。请检查 D1 的 DB 绑定、vault 表和原 VAULT_KEY。已有数据时请勿重新生成密钥。");
+  }
   if(path==="/mcp"){
     const getAccess=tokenProvider(config,store);
     return mcp(req,{...config,getAccess});
   }
-  if(req.method==="GET"&&(path==="/"||path==="/setup")){
-    const token=await store.read();
+  if(setupRequest){
+    let token;
+    try{token=await store.read();}catch{
+      return problem("无法读取 ITAD 授权记录，请检查原密钥和数据库绑定。");
+    }
+    const remaining=fields.filter(k=>!config[k]).length;
+    const next=remaining?"还需填写 "+remaining+" 项。请先复制下方的 ITAD 回调地址，注册应用后保存配置。":
+      !token?.access?"配置已保存，请连接 ITAD 收藏与愿望单。":"请检查 Steam 与 ITAD 连接，然后将页面底部的地址添加到 MCP 客户端。";
     const nonce=random();
     const hidden=`<input type="hidden" name="csrf" value="${nonce}">`;
-    const setup=page(`<p>单用户 · 只读 · 已填写 ${fields.filter(k=>config[k]).length}/5 项</p>
+    const setup=page(`<section><h2>部署检查通过</h2><small>Access 已验证 · D1 可读取 · 已加载加密密钥</small><p>${next}</p><a href="#next">前往下一步</a></section><p>单用户 · 只读 · 已填写 ${fields.filter(k=>config[k]).length}/5 项</p>
     <section><h2>连接状态</h2>ITAD 授权 · ${token?.access?"已保存，调用时验证":"未连接"}<br>ITAD 应用回调地址<br><code style="overflow-wrap:anywhere">${redirect_uri}</code></section>
     <details><summary>如何获取密钥和设置回调？</summary><p>在 <a href="https://isthereanydeal.com/apps/">ITAD 后台</a> 为此服务单独注册应用。保留旧服务的回调地址。<a href="https://steamcommunity.com/dev/apikey">Steam API Key</a> 用于读取个人游戏库。Steam 愿望单需要公开。</p></details>
-    <section><form method="post" action="/save" autocomplete="off">${hidden}
+    <section ${remaining?'id="next"':""}><form method="post" action="/save" autocomplete="off">${hidden}
     ${fields.map((k,i)=>(i===0?'<h2>1 · Steam</h2>':i===2?'<h2>2 · IsThereAnyDeal</h2>':'')+'<label>'+['Steam ID（17 位数字）','Steam API 密钥','ITAD API 密钥','OAuth 客户端 ID','OAuth 客户端密钥'][i]+'<br><small>'+k+'</small>'+(config[k]?' · 已设置':'')+'<input maxlength="1024" autocomplete="off" autocapitalize="none" spellcheck="false" type="'+(k==="STEAM_ID64"?'text" inputmode="numeric" pattern="7656119[0-9]{10}':"password")+'" name="'+k+'"></label>').join("")}
     <p>留空保留原值。修改 ITAD 客户端配置后请重新授权。</p>
     <button>保存配置</button></form></section>
-    <h2>3 · 授权与检查</h2><form method="post" action="/itad/start">${hidden}<button>连接 ITAD 收藏与愿望单</button></form>
+    <h2 ${!remaining?'id="next"':""}>3 · 授权与检查</h2><form method="post" action="/itad/start">${hidden}<button>连接 ITAD 收藏与愿望单</button></form>
     <form method="post" action="/check">${hidden}<button>检查 Steam 与 ITAD 连接</button></form>
     <small>检查会读取账号数据并查询一款游戏的价格。页面只显示状态，不展示游戏列表或凭据。</small>
     <p>ChatGPT MCP 地址</p><code>${origin}/mcp</code>`);
