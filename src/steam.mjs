@@ -1,0 +1,49 @@
+// Only the account configured by the operator can be queried.
+const positive = n => Number.isSafeInteger(n) && n > 0;
+const minutes = n => Number.isSafeInteger(n) && n >= 0 ? n : null;
+export async function steam(kind,env,send) {
+  const steamid=env.STEAM_ID64;
+  if(typeof steamid!=="string" || !/^7656119\d{10}$/.test(steamid)) throw Error("Set STEAM_ID64");
+  const library=kind==="library";
+  if(library&&!env.STEAM_API_KEY) throw Error("Set STEAM_API_KEY");
+  const path=library?"IPlayerService/GetOwnedGames/v1/":"IWishlistService/GetWishlist/v1/";
+  const url=new URL("https://api.steampowered.com/"+path);
+  url.searchParams.set("steamid",steamid);
+  if(library){
+    url.searchParams.set("key",env.STEAM_API_KEY);
+    url.searchParams.set("include_appinfo","1");
+    url.searchParams.set("include_played_free_games","0");
+  }
+  try{
+    const response=await send(url.href,{method:"GET",redirect:"manual",signal:AbortSignal.timeout(15000)});
+    if(!response.ok)throw Error();
+    const data=(await response.json()).response;
+    const rows=library?(data.games??(data.game_count===0?[]:null)):data.items;
+    if(!Array.isArray(rows)||rows.some(g=>!positive(g?.appid)))throw Error();
+    if(library&&data.game_count!==undefined&&data.game_count!==rows.length)throw Error();
+    const unique=new Map();
+    for(const g of rows){
+      unique.set(g.appid, library?
+        {appId:g.appid,title:typeof g.name==="string"?g.name:null,minutes:minutes(g.playtime_forever)}:
+        {appId:g.appid,priority:minutes(g.priority)});
+    }
+    return [...unique.values()];
+  }catch{
+    throw Error(library?"Steam library unavailable: check key and privacy":"Steam wishlist unavailable: check visibility or empty response");
+  }
+}
+
+export function steamPage(rows,kind,{offset=0,limit=20,unplayedOnly=false}){
+  const library=kind==="library";
+  const zero=rows.filter(g=>g.minutes===0).length;
+  const visible=unplayedOnly?rows.filter(g=>g.minutes===0):rows;
+  const rank=g=>library?-(g.minutes??-1):(g.priority??Number.MAX_SAFE_INTEGER);
+  const sorted=[...visible].sort((a,b)=>rank(a)-rank(b)||a.appId-b.appId);
+  return {
+    source:"Steam",total:rows.length,matched:sorted.length,offset,
+    nextOffset:offset+limit<sorted.length?offset+limit:null,
+    ...(library?{zeroMinutes:zero,unknownMinutes:rows.filter(g=>g.minutes===null).length,
+      recordedMinutes:rows.reduce((sum,g)=>sum+(g.minutes??0),0)}:{}),
+    games:sorted.slice(offset,offset+limit)
+  };
+}

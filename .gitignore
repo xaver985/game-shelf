@@ -1,0 +1,11 @@
+.env*
+!.env.example
+.dev.vars*
+.wrangler/
+node_modules/
+*.log
+.local-token*
+
+wrangler.access.toml
+
+.gameshelf.deploy.json

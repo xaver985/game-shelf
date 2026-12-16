@@ -1,0 +1,17 @@
+{
+  "name": "gameshelf-mcp",
+  "version": "1.0.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "deploy": "node scripts/deploy.mjs",
+    "test": "node tests.mjs && node --test test/*.test.mjs",
+    "start": "node --env-file-if-exists=.env src/stdio.mjs",
+    "login": "node --env-file-if-exists=.env login.mjs",
+    "smoke": "node --env-file-if-exists=.env smoke.mjs"
+  }
+}

@@ -1,0 +1,49 @@
+name: Offline tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build history-free archive
+        run: |
+          git archive --format=zip --output=gameshelf-source.zip HEAD^{tree}
+          sha256sum gameshelf-source.zip > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          unzip -q gameshelf-source.zip -d "$RUNNER_TEMP/source"
+      - name: Test clean installation, local D1 and Worker
+        run: |
+          cd "$RUNNER_TEMP/source"
+          bash scripts/verify-clean.sh
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push'
+        with:
+          name: gameshelf-source
+          path: |
+            gameshelf-source.zip
+            SHA256SUMS
+          retention-days: 30
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master' && github.repository == 'xaver985/game-shelf' && github.event.head_commit.message == 'Release GameShelf MCP v1.0.0'
+    needs: test
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: gameshelf-source
+      - name: Publish the tested 1.0.0 archive and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum -c SHA256SUMS
+          unzip -p gameshelf-source.zip CHANGELOG.md > notes.md
+          gh release create v1.0.0 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title 'GameShelf MCP 1.0.0' --notes-file notes.md gameshelf-source.zip SHA256SUMS
