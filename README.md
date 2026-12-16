@@ -6,6 +6,10 @@
 
 Self-hosted, single-user, read-only MCP tools for Steam and IsThereAnyDeal. Ask which discounted Waitlist games are absent from your ITAD Collection, or check prices by Steam app ID. No central account or shared API proxy.
 
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/xaver985/game-shelf)
+
+New installation? Follow the [mobile guide](DEPLOY.md) for Access and custom domain setup. The button provisions a Worker and initializes D1. Keep your existing database and key for upgrades.
+
 ## Try it
 
 - Which games on my combined wishlists are at least 30% off, cost up to ¥80 in China, and are missing from my libraries?
@@ -48,7 +52,7 @@ check_ownership requires both Steam settings, ITAD_API_KEY and authorized Collec
 ## Local use
 
 1. In a private directory with Node.js 22.13+ run `npm test`. The browser test requires Google Chrome (google-chrome on Linux). No npm dependencies or credentials are needed.
-2. Register your own [ITAD application](https://isthereanydeal.com/apps/). Copy .env.example to .env and set ITAD_API_KEY. Price lookup only needs this key.
+2. Register your own [ITAD application](https://isthereanydeal.com/apps/). Copy local.example.env to .env and set ITAD_API_KEY. Price lookup only needs this key.
 3. For personal lists, configure the exact callback `http://127.0.0.1:18736/callback`, client ID and secret. Run `npm run login` and open the printed link on the same machine. The experimental helper requests wait_read and coll_read with PKCE. If your app disallows loopback, provide a valid ITAD_ACCESS_TOKEN in .env instead. Remove ITAD_ACCESS_TOKEN before login. That static override disables refresh. The local helper stores access and refresh credentials in .local-token (plaintext, mode 0600 on Unix). Keep it private and never copy it into a Worker secret.
 4. Run `npm start --silent` for newline-delimited stdio. For an MCP client use command node and arguments --env-file-if-exists=.env and src/stdio.mjs with the project directory as cwd. Keep stdout reserved for MCP.
 
@@ -64,7 +68,7 @@ For repeatable deployment with npm run deploy, see [setup](ACCESS.md) for the ow
 
 ## Optional static bearer Worker (legacy)
 
-Use a new Worker and a fresh random MCP_TOKEN (at least 32 random bytes). With Wrangler installed and authenticated, use `wrangler secret put MCP_TOKEN`, `wrangler secret put ITAD_API_KEY`, and `wrangler secret put ITAD_ACCESS_TOKEN` interactively, then `wrangler deploy`. Review wrangler.toml and confirm the name is unused first. Update the access token manually when it expires. The Worker does not read .env or .local-token at runtime.
+Use a new Worker and a fresh random MCP_TOKEN (at least 32 random bytes). With Wrangler installed and authenticated, use `wrangler secret put MCP_TOKEN -c wrangler.legacy.toml`, `wrangler secret put ITAD_API_KEY -c wrangler.legacy.toml`, and `wrangler secret put ITAD_ACCESS_TOKEN -c wrangler.legacy.toml` interactively, then `wrangler deploy -c wrangler.legacy.toml`. Review wrangler.legacy.toml and confirm the name is unused first. Update the access token manually when it expires. The Worker does not read .env or .local-token at runtime.
 
 Send JSON-RPC POST requests to /mcp with Authorization: Bearer <MCP_TOKEN> and Content-Type: application/json. This is a minimal JSON transport for non-browser clients with custom headers. No browser origins, SSE, Worker-side refresh, multi-user separation or ChatGPT OAuth discovery. Local ITAD login and incoming MCP authentication are separate. Never share your endpoint token. Anyone holding it can query your data.
 

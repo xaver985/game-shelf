@@ -4,6 +4,10 @@
 
 [下载最新版](https://github.com/xaver985/game-shelf/releases/latest) · [查看测试结果](https://github.com/xaver985/game-shelf/actions/workflows/test.yml)
 
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/xaver985/game-shelf)
+
+首次部署请先看[手机图文指南](DEPLOY.zh-CN.md)。按钮会创建 Worker 并初始化 D1。请自行设置 Access 和自定义域名。升级已有服务请沿用原数据库和密钥。
+
 ## 示例
 
 - 我的愿望单里有哪些游戏降价超过一半，国区价格不超过 80 元？排除已拥有的游戏，列出购买平台和到期时间。
@@ -44,7 +48,7 @@
 需要 Node.js 22.13 或更新版本。进入解压后的项目目录，在私有目录操作，不要把凭据放在手机公共下载目录。
 
 1. 运行 `npm test`，无须安装 npm 依赖或提供凭据。浏览器测试需要 Google Chrome，Linux 下使用 `google-chrome` 命令。
-2. 复制 .env.example 为 .env。在 [ITAD 后台](https://isthereanydeal.com/apps/) 创建个人应用，填写自己的 ITAD_API_KEY。仅按 Steam ID 查价只需此项。
+2. 复制 local.example.env 为 .env。在 [ITAD 后台](https://isthereanydeal.com/apps/) 创建个人应用，填写自己的 ITAD_API_KEY。仅按 Steam ID 查价只需此项。
 3. 读取个人数据还需在 .env 填入 ITAD_CLIENT_ID 和 ITAD_CLIENT_SECRET。回调地址为 http://127.0.0.1:18736/callback 。执行 npm run login，在同一设备浏览器打开输出的链接并授权。令牌保存在 .local-token。若 ITAD 不接受本机回调，可在 .env 手动配置已有的 ITAD_ACCESS_TOKEN，该变量优先于令牌文件。
 4. 执行 npm start --silent 启动标准输入输出模式。客户端工作目录设为项目根目录，命令为 node，参数依次为 --env-file-if-exists=.env 和 src/stdio.mjs。
 5. 从旧版升级后请重新运行 npm run login。若 ITAD 返回刷新令牌，本地 stdio 会在请求时检查有效期，剩余不足 30 秒时刷新。遇到 401 最多重试一次，403 请检查权限。若返回 invalid_grant，请重新授权。ITAD_ACCESS_TOKEN 为静态覆盖值，使用登录助手前请移除它。

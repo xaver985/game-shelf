@@ -1,5 +1,9 @@
 # Single-owner Cloudflare Access deployment
 
+[New installation with Deploy to Cloudflare](DEPLOY.md) · [中文](DEPLOY.zh-CN.md)
+
+## Manual alternative
+
 1. Create a self-hosted Access application covering the entire custom hostname. Allow ONLY your own verified email. Everyone authorized uses the same vault. Do not enable bypass, wildcard domain access or shared service tokens.
 2. Enable Managed OAuth with dynamic registration. Allow the exact ChatGPT callback shown in the connector UI. See [Cloudflare](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/managed-oauth/) and [OpenAI](https://developers.openai.com/apps-sdk/build/auth/).
 3. Create a dedicated D1 database and apply schema.sql. Copy wrangler.access.example.toml to wrangler.access.toml, set your hostname (HTTPS origin without trailing slash), team domain, application AUD and database UUID. Use a separate Worker name. Configure VAULT_KEY as a Worker secret containing 32 random bytes encoded in standard base64. Store a secure backup. Never rotate this key without migrating the data.
