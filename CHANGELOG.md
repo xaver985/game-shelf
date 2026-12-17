@@ -1,3 +1,11 @@
+# GameShelf MCP 1.2.1
+
+- `price_history` sends the ITAD `since` parameter in whole UTC seconds to avoid HTTP 400. Results still use the exact requested window. An upstream error stays visible instead of being counted as an empty history.
+- `search_games` and `check_ownership` recognize common Chinese names such as 星露谷物语 and 星露谷物語. They handle title brackets and full-width digits, then try one English alias if needed. The [alias list](https://github.com/xaver985/game-shelf/blob/v1.2.1/src/title-aliases.mjs) covers 45 titles, including the Stardew Valley soundtrack. Matches are merged by ID and checked for ownership separately.
+- Added regression tests for history formatting, date cutoffs, Chinese matches and separate editions. `npm run smoke -- --research` checks both fixes with your ITAD key.
+
+The same 14 tools, D1 database, vault key and read permissions work after the upgrade.
+
 # GameShelf MCP 1.2.0
 
 - Search by title across ITAD and the regional Steam store with `search_games`. Use a name or Steam IDs in `check_ownership`. Each edition has its own result.

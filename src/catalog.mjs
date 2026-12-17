@@ -1,3 +1,5 @@
+import {titleTerms} from "./title-aliases.mjs";
+
 // Compare names only for ranking. Cross-store joins and ownership use IDs.
 const normalized = s => s.normalize("NFKC").toLowerCase().trim().replace(/\s+/g," ");
 const appId = n => Number.isSafeInteger(n) && n > 0;
@@ -5,7 +7,8 @@ const object = x => x && typeof x === "object" && !Array.isArray(x);
 const requireData = ok => { if (!ok) throw Error("Invalid catalog response"); };
 
 async function steamSearch(query,country,send) {
-  const params = new URLSearchParams({term:query,cc:country,l:country==="CN"?"schinese":"english"});
+  const language = ["TW","HK","MO"].includes(country)?"tchinese":country==="CN"?"schinese":"english";
+  const params = new URLSearchParams({term:query,cc:country,l:language});
   try {
     const response = await send("https://store.steampowered.com/api/storesearch/?"+params,{
       method:"GET",redirect:"manual",signal:AbortSignal.timeout(6000)
@@ -24,14 +27,37 @@ async function steamSearch(query,country,send) {
 }
 
 export async function searchCatalog(query,limit,country,{api,send,uuid}) {
-  const params = new URLSearchParams({title:query,results:String(limit)});
-  const [catalog,steam] = await Promise.all([
-    api("/games/search/v1?"+params,undefined,true),steamSearch(query,country,send)
-  ]);
-  requireData(Array.isArray(catalog));
+  const {term,alias}=titleTerms(query);
+  const find=async title=>{
+    const params=new URLSearchParams({title,results:String(limit)});
+    const [catalog,steam]=await Promise.all([
+      api("/games/search/v1?"+params,undefined,true),steamSearch(title,country,send)
+    ]);
+    requireData(Array.isArray(catalog));
+    const games=catalog.slice(0,limit);
+    for(const g of games)requireData(uuid(g?.id) && typeof g.title==="string");
+    return {games,steam};
+  };
+  const primary=await find(term);
+  const exact=normalized(term), alternate=alias&&normalized(alias);
+  const catalog=primary.games, steam=primary.steam??[];
+  let steamSearchAvailable=primary.steam!==null;
+  // Search at most one extra term, then share the ID and price lookups.
+  let aliasUnavailable=false;
+  if(alias && !catalog.some(g=>normalized(g.title)===alternate) && !steam.some(g=>normalized(g.name)===alternate)){
+    try {
+      const extra=await find(alias);
+      catalog.push(...extra.games);
+      steam.push(...(extra.steam??[]));
+      steamSearchAvailable ||= extra.steam!==null;
+    } catch(error) {
+      // Preserve existing matches, but never present a failed lookup as no hits.
+      if(!catalog.length&&!steam.length)throw error;
+      aliasUnavailable=true;
+    }
+  }
   const byId = new Map(), rank = new Map();
-  for (const [i,g] of catalog.slice(0,limit).entries()) {
-    requireData(uuid(g?.id) && typeof g.title==="string");
+  for (const [i,g] of catalog.entries()) {
     const id = g.id.toLowerCase();
     if(byId.has(id)) continue;
     const hit={id,title:g.title,type:g.type??null,appIds:[],sources:["ITAD"]};
@@ -41,11 +67,11 @@ export async function searchCatalog(query,limit,country,{api,send,uuid}) {
 
   // A localized Steam hit may be absent from ITAD's title results. Include
   // its mapped game in the reverse lookup to check every linked Steam app.
-  const keys = [...new Set((steam??[]).map(g=>"app/"+g.id))];
+  const keys = [...new Set(steam.map(g=>"app/"+g.id))];
   const forward = keys.length ? await api("/lookup/id/shop/61/v1",keys) : {};
   requireData(object(forward));
   const linked = new Map();
-  for(const [i,item] of (steam??[]).entries()){
+  for(const [i,item] of steam.entries()){
     const value=forward["app/"+item.id];
     if(!uuid(value))continue;
     const id=value.toLowerCase();
@@ -71,8 +97,7 @@ export async function searchCatalog(query,limit,country,{api,send,uuid}) {
       byApp.set(n,candidate);
     }
   }
-  const exact = normalized(query);
-  for (const [i,item] of (steam??[]).entries()) {
+  for (const [i,item] of steam.entries()) {
     const id = linked.get(item.id)??null;
     const key = id??("steam/"+item.id);
     const g = byId.get(key) ?? byApp.get(item.id) ??
@@ -85,10 +110,15 @@ export async function searchCatalog(query,limit,country,{api,send,uuid}) {
     byApp.set(item.id,g);
   }
   const results = [...byId.values()];
-  for(const g of results) g.exactTitle=normalized(g.title)===exact || (g.steamTitle!=null && normalized(g.steamTitle)===exact);
+  for(const g of results){
+    const titles=[g.title,g.steamTitle].filter(Boolean).map(normalized);
+    g.exactTitle=titles.includes(exact);
+    if(alias)g.aliasMatch=titles.includes(alternate);
+  }
+  const priority=g=>g.exactTitle?2:g.aliasMatch?1:0;
   // Interleave by provider position, so a full ITAD page cannot hide localized hits.
-  results.sort((a,b)=>Number(b.exactTitle)-Number(a.exactTitle)||rank.get(a)-rank.get(b));
-  return {query,country,steamSearchAvailable:steam!==null,results:results.slice(0,limit)};
+  results.sort((a,b)=>priority(b)-priority(a)||rank.get(a)-rank.get(b));
+  return {query,country,steamSearchAvailable,...(alias?{alias,aliasUnavailable}:{}),results:results.slice(0,limit)};
 }
 
 export async function ownershipResults(candidates,{api,library,gameId}) {

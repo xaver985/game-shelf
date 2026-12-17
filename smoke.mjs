@@ -17,7 +17,9 @@ await check("steam_prices",{appIds:[620],country:"CN"},r=>!!r.results[0].prices?
 const research=process.argv.includes("--research");
 if(research){
   await check("search_games",{query:"Portal 2"},r=>r.storesAvailable&&r.results.some(g=>g.appIds.includes(620)));
-  await check("price_history",{appId:620,days:90},r=>Array.isArray(r.currencies));
+  await check("search_games",{query:"星露谷物语",includeStores:false},r=>r.results.some(g=>g.appIds.includes(413150)));
+  await check("price_history",{appId:620,days:180,country:"CN",shopId:61},
+    r=>r.currencies.some(g=>g.currency==="CNY"&&g.observations>0&&g.monthly.length>0));
 }
 if(process.argv.includes("--personal")){
   await check("collection",{limit:1},r=>Array.isArray(r.games));
@@ -31,7 +33,7 @@ if(process.argv.includes("--steam")){
   if(process.argv.includes("--personal")){
     await check("check_ownership",{appIds:[620]},r=>r.results.length===1);
     if(research){
-      await check("check_ownership",{query:"Portal 2"},r=>r.results.some(g=>g.appIds.includes(620)));
+      await check("check_ownership",{query:"星露谷物语"},r=>r.results.some(g=>g.appIds.includes(413150)));
       await check("budget_picks",{budget:80,currency:"CNY",maxGames:2},r=>r.total<=80&&r.games.length<=2);
     }
   }

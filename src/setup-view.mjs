@@ -35,7 +35,7 @@ export function setupView(req,url,headers){
   const page=(html,status=200)=>new Response(`<!doctype html><html lang="${lang}"><head>
     <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
     <title>GameShelf MCP · ${t("个人游戏库","My library")}</title><style>${style}</style></head>
-    <body><header><small>GAMESHELF / 1.2.0</small><nav aria-label="${t("选择语言","Language")}">
+    <body><header><small>GAMESHELF / 1.2.1</small><nav aria-label="${t("选择语言","Language")}">
     <a lang="zh-CN" href="/setup?lang=zh"${en?"":' aria-current="page"'}>中文</a>
     <a lang="en" href="/setup?lang=en"${en?' aria-current="page"':""}>English</a></nav></header>
     <main><h1>${t("个人游戏库","My game library")}</h1>${html}</main></body></html>`,

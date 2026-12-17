@@ -8,7 +8,7 @@ GameShelf 是一个自托管的 MCP 服务器。它能在一次对话里帮你�
 
 ## 可以这样问
 
-- 我买过 Stardew Valley 吗？如果有几个同名版本，把每个版本在 Steam 和 ITAD 的记录分开列出来。
+- 我买过《星露谷物语》吗？如果有几个同名版本，把每个版本在 Steam 和 ITAD 的记录分开列出来。
 - 《传送门 2》现在的国区报价比近三个月的最低价高多少？
 - 我有 100 元预算。帮我从两个愿望单里挑几款打折的 RPG，只看本体，Steam 好评率至少 85%。
 - 我的 Steam 库里有多少游戏玩了不到两小时？其中有多少是零分钟？
@@ -33,7 +33,7 @@ MCP 客户端和 ITAD 应用各有一个回调地址。下表以 `games.example.
 | 配置页显示的 `https://games.example.org/itad/callback` | ITAD 应用的回调地址 |
 | `https://games.example.org/mcp` | ChatGPT 或其他 MCP 客户端的服务器地址 |
 
-已有实例请参阅[部署与升级说明](ACCESS.md)。升级到 1.2.0 可以沿用原 D1、`VAULT_KEY` 和 ITAD 授权范围。请单独备份原密钥，换一把新密钥会导致旧数据无法解密。
+已有实例请参阅[部署与升级说明](ACCESS.md)。升级到 1.2.1 可以沿用原 D1、`VAULT_KEY` 和 ITAD 授权范围。请单独备份原密钥，换一把新密钥会导致旧数据无法解密。
 
 ### 在电脑上运行
 
@@ -60,15 +60,13 @@ MCP 客户端和 ITAD 应用各有一个回调地址。下表以 `games.example.
 
 | 工具 | 参数示例 | 用途 |
 | --- | --- | --- |
-| `search_games` | `{"query":"Stardew Valley","limit":5}` | 搜索 Steam 和 ITAD，获取游戏 ID 及当前有报价的商店 |
+| `search_games` | `{"query":"星露谷物语","limit":5}` | 搜索 Steam 和 ITAD，获取游戏 ID 及当前有报价的商店 |
 | `check_ownership` | `{"query":"Portal 2"}` | 逐一核对候选版本在 Steam 库和 ITAD 收藏里的记录 |
 | `game_details` | `{"appId":620,"country":"CN"}` | 查看发行信息、评分、现价和地区历史最低价 |
 | `steam_prices` | `{"appIds":[620,400],"countries":["CN","US"]}` | 用 Steam App ID 比较不同地区的报价 |
-| `price_history` | `{"appId":620,"days":180,"shopId":61}` | 查询近半年 Steam 的月度价格区间和降价次数，见下方说明 |
+| `price_history` | `{"appId":620,"days":180,"shopId":61}` | 查询近半年 Steam 的月度价格区间和降价次数 |
 
-> **1.2.0 价格历史查询限制**
->
-> 实测中，`price_history` 返回 `ITAD HTTP 400`。如果只想比较现价和历史低价，可以先用 `game_details`。有数据时，`historyLow.m3`、`historyLow.y1` 和 `historyLow.all` 分别给出近三个月、近一年和有记录以来的最低价。这些数值无法用来计算降价次数。
+如果只想比较现价和历史低价，用 `game_details` 就够了。有数据时，`historyLow.m3`、`historyLow.y1` 和 `historyLow.all` 分别给出近三个月、近一年和有记录以来的最低价。想知道哪天降了价、降过几次，可以用 `price_history`。
 
 名称搜索优先显示完整匹配的标题，默认返回 5 项，最多 20 项。不同版本可能同名，查重时按 ID 核对。知道 Steam App ID 的话，给 `check_ownership` 传入 `{"appIds":[620,400]}` 即可。它和 `steam_prices` 每次最多接受 25 个 App ID。
 
@@ -124,9 +122,9 @@ MCP 客户端和 ITAD 应用各有一个回调地址。下表以 `games.example.
 
 ## 常见问题
 
-**搜不到游戏，就说明我没买过吗？** 搜索为空只能说明这次没有匹配到标题。有些中文译名在商店里搜不到。比如搜“星露谷物语”没有结果时，可以试试 `Stardew Valley`，也可以直接用 `check_ownership` 查询 `{"appIds":[413150]}`。
+**可以用中文名查游戏吗？** 可以。比如输入“星露谷物语”或“《星露谷物語》”都能查找 Stardew Valley。名称搜索和查重会处理书名号与全角数字。对于[译名表](src/title-aliases.mjs)收录的名称，必要时还会向 Steam 和 ITAD 补查一次英文名。`aliasMatch` 表示英文名完全匹配。若补查失败，已有结果会标记 `aliasUnavailable`。未收录的译名仍可尝试原名或 Steam App ID。例如，用 `check_ownership` 查询 `{"appIds":[413150]}` 就能直接核对《星露谷物语》的记录。搜索为空不能证明没有买过。
 
-**为什么只看到 10 个工具？** 1.2.0 的 `tools/list` 应返回 14 个工具。先确认客户端连到升级后的服务，再刷新工具列表。刷新后可能要等一会儿。如果列表一直没变，可以在新会话中检查 `search_games` 是否可用。
+**为什么只看到 10 个工具？** 1.2.1 的 `tools/list` 应返回 14 个工具。先确认客户端连到升级后的服务，再刷新工具列表。刷新后可能要等一会儿。如果列表一直没变，可以在新会话中检查 `search_games` 是否可用。
 
 **为什么这一页为空，却还有下一页？** `waitlist_deals` 先取一页再筛选。`wishlist_deals` 先把符合价格条件的游戏排序，再逐页检查评分等详情。每次最多检查 20 款的详情。只要 `nextOffset` 不是 `null`，就可以把它作为下一次的 `offset`，其余参数保持不变。
 

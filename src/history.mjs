@@ -58,7 +58,10 @@ export function summarizeHistory(rows,days,now) {
 
 export async function history(id,{country,days=90,shopId},api) {
   const now=Date.now();
-  const params=new URLSearchParams({id,country,since:new Date(now-days*day).toISOString()});
+  // ITAD expects UTC timestamps at second precision. Its "since" is exclusive,
+  // so request the preceding instant and apply the exact inclusive cutoff below.
+  const since=new Date(now-days*day-1).toISOString().slice(0,19)+"Z";
+  const params=new URLSearchParams({id,country,since});
   if (shopId!==undefined) params.set("shops",String(shopId));
   const rows=await api("/games/history/v2?"+params,undefined,true);
   return {id,country,shopId:shopId??null,...summarizeHistory(rows,days,now)};

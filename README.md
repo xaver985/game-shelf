@@ -33,7 +33,7 @@ Your MCP client and ITAD use separate callback URLs. Replace `YOUR-HOST` with yo
 | The `https://YOUR-HOST/itad/callback` URL shown on the setup page | Your ITAD application's callback settings |
 | `https://YOUR-HOST/mcp` | The MCP server address in ChatGPT or your other client |
 
-**Upgrading an existing Worker?** Follow the [deployment and upgrade guide](ACCESS.md). Version 1.2.0 uses your existing D1 database, `VAULT_KEY` and ITAD permissions. Back up the key separately. Replacing it will leave you unable to decrypt your saved settings.
+**Upgrading an existing Worker?** Follow the [deployment and upgrade guide](ACCESS.md). Version 1.2.1 uses your existing D1 database, `VAULT_KEY` and ITAD permissions. Back up the key separately. Replacing it will leave you unable to decrypt your saved settings.
 
 ### Local setup
 
@@ -64,11 +64,9 @@ You can ask questions in plain language. If you're calling tools directly, the e
 | `check_ownership` | `{"query":"Portal 2"}` | Steam library and ITAD Collection matches for each candidate |
 | `game_details` | `{"appId":620,"country":"US"}` | Release information, reviews, offers and regional lows |
 | `steam_prices` | `{"appIds":[620,400],"countries":["CN","US"]}` | Regional offers for a batch of Steam games |
-| `price_history` | `{"appId":620,"country":"US","days":180,"shopId":61}` | Six months of Steam price ranges and price drops. See the limitation below |
+| `price_history` | `{"appId":620,"country":"US","days":180,"shopId":61}` | Six months of Steam price ranges and price drops |
 
-> **Price history in 1.2.0**
->
-> In live tests, `price_history` returned `ITAD HTTP 400`. For a quick price comparison, use `game_details` instead. When available, `historyLow.m3`, `historyLow.y1` and `historyLow.all` give you the lowest prices over the past three months, the past year and all recorded history. Those figures can't tell you how often the price dropped.
+For a quick comparison, `game_details` reports the three-month, one-year and all-time lows in `historyLow.m3`, `historyLow.y1` and `historyLow.all` when available. Use `price_history` for the timing and frequency of drops.
 
 Title searches put exact matches first and return five candidates by default, up to 20. Editions can share a name, so GameShelf uses IDs to match records. If you know the Steam App IDs, pass `{"appIds":[620,400]}` to `check_ownership` instead of a title. Both that tool and `steam_prices` accept up to 25 IDs.
 
@@ -127,9 +125,9 @@ An ITAD game can have several copies or no recorded copies. Copy results omit pr
 
 ## Common questions
 
-**Does an empty search mean I don't own the game?** An empty search means the catalog didn't match the title. Some localized names are hard to find. If `星露谷物语` returns no results, try `Stardew Valley` or call `check_ownership` with `{"appIds":[413150]}`.
+**Can I search in Chinese?** Yes. For example, `星露谷物语` and `《星露谷物語》` both search for Stardew Valley. Both title tools handle Chinese title marks and full-width digits. For names on the [alias list](src/title-aliases.mjs), they can also send one English search to Steam and ITAD. `aliasMatch` marks an exact match on the English name. If the extra lookup fails, `aliasUnavailable` flags any results that came from the first search alone. If a translation isn't listed, try the original title or pass `{"appIds":[413150]}` to `check_ownership` for Stardew Valley. An empty search leaves ownership unknown.
 
-**Why do I see only ten tools?** In 1.2.0, `tools/list` should return 14. Check that your client connects to the updated server and refresh its tool list. The updated list can take a little time to appear. If it still shows ten tools, try `search_games` in a new conversation.
+**Why do I see only ten tools?** In 1.2.1, `tools/list` should return 14. Check that your client connects to the updated server and refresh its tool list. The updated list can take a little time to appear. If it still shows ten tools, try `search_games` in a new conversation.
 
 **Why is there another page when this one is empty?** `waitlist_deals` filters one page of your original list at a time. `wishlist_deals` ranks price matches first, then checks details like scores within each page. A call can check details for up to 20 games. If `nextOffset` has a value, use it as `offset` with the same filters. Stop when it returns `null`.
 
