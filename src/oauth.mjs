@@ -59,6 +59,8 @@ export function tokenProvider(env, store, send = fetch, now = Date.now) {
     return store.lock(async () => {
       const old = await store.read();
       if (current(old)) return old.access;
+      // A peer may have rotated into the normal 30-second refresh window.
+      if (old.access !== first.access && old.expires > now()) return old.access;
       if (!valid(old.refresh)) throw Error(loginRequired);
       let next;
       try {
@@ -69,6 +71,6 @@ export function tokenProvider(env, store, send = fetch, now = Date.now) {
       }
       await store.write(next);
       return next.access;
-    });
+    }, {wait:true});
   };
 }

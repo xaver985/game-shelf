@@ -1,4 +1,4 @@
-# GameShelf MCP 1.1.0
+# GameShelf MCP 1.1.1
 
 供个人自托管的只读游戏查询工具。数据来自 Steam 和 [IsThereAnyDeal](https://isthereanydeal.com/)。项目与 ITAD、Valve 均无官方关联。
 
@@ -20,7 +20,10 @@
 
 - game_details 输入 Steam 的 appId 或 ITAD 的 gameId，二选一。示例 `{"appId":620,"country":"CN"}`。返回已有的评分、发行信息、各币种最佳报价和历史低价。
 - wishlist_deals 示例 `{"country":"CN","currency":"CNY","maxPrice":80,"minCut":30,"limit":5}`。合并 Steam 和 ITAD 愿望单，按 ITAD ID 去重，默认排除 Steam 游戏库和 ITAD 收藏里的已知游戏。先筛选再分页，按历史低价信号、折扣幅度排序。每个币种保留一条最低合格报价，限制预算时须指定币种。
-- lowOnly 只保留达到或低于已记录史低的报价。near_low 表示比史低高出不超过 10%。缺少同币种史低时标为 unknown。价格信号不评价游戏质量。unmapped、unresolvedLibrary 和 missingPrices 分别提示愿望单映射、已购映射和报价缺失。每页最多补查 6 个缺失标题。最多处理一万个 Steam ID 和两千个待查价游戏，每次翻页都会重新请求数据。
+- lowOnly 只保留达到或低于已记录史低的报价。near_low 表示比史低高出不超过 10%。缺少同币种史低时标为 unknown。价格信号不评价游戏质量。unmapped、unresolvedLibrary 和 missingPrices 分别提示愿望单映射、已购映射和报价缺失。每页最多补查 6 个缺失标题。最多处理一万个 Steam ID 和两千个待查价游戏，翻页时会重新检查两边的愿望单和已购记录。
+- wishlist_deals 最多复用 6 小时内已确认的 Steam ID 映射。第一页实时查价，后续页在筛选条件和待查价游戏一致时最多复用 60 秒的排序结果。若报价更早到期，缓存随之失效。重新从 offset 0 查询可以刷新价格，数据改变后分页顺序也可能变化。
+- 本地 stdio 缓存只驻留在进程内存中。托管 Worker 使用原 D1 表中的两条加密记录，保存配置后旧缓存失效。旧版静态令牌 Worker 只使用批量查询。
+- 价格工具会忽略已过期、到期时间无效、价格或折扣异常的报价。missing 和 missingPrices 表示应用筛选条件前没有有效报价的游戏。原价或超出预算的有效报价不计入缺失。
 
 - waitlist_deals 按 ITAD 游戏 ID 排除已在 Collection 中的游戏。默认国区，折扣至少 1%，每页 20 款。includeOwned 设为 true 时包含已收藏项。用 nextOffset 继续读，直到返回 null。即使当前页没有打折游戏，也可能有下一页。
 - steam_prices 输入 1 至 25 个 Steam App ID，先映射到 ITAD，再查询报价。未匹配的记录返回 null。保留原币种、价格及推广链接。

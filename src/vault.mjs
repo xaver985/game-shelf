@@ -1,6 +1,20 @@
 const bytes=s=>new TextEncoder().encode(s);
-const encode=b=>btoa(String.fromCharCode(...new Uint8Array(b)));
-const decode=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+// Cache rows can exceed the argument limit of String.fromCharCode.
+function encode(buffer){
+  const data=new Uint8Array(buffer);
+  if(data.toBase64)return data.toBase64();
+  let result="";
+  // Chunk on a multiple of three so only the last block needs padding.
+  for(let i=0;i<data.length;i+=24576)
+    result+=btoa(String.fromCharCode(...data.subarray(i,i+24576)));
+  return result;
+}
+function decode(s){
+  if(Uint8Array.fromBase64)return Uint8Array.fromBase64(s);
+  const raw=atob(s), result=new Uint8Array(raw.length);
+  for(let i=0;i<raw.length;i++)result[i]=raw.charCodeAt(i);
+  return result;
+}
 export async function vault(env){
   const db=env.DB;
   const raw=await vaultBytes(env.VAULT_KEY);
@@ -20,10 +34,19 @@ export async function vault(env){
   const put=async(name,data,expires=0)=>db.prepare("INSERT OR REPLACE INTO vault(name,value,expires) VALUES(?,?,?)").bind(name,await seal(name,data),expires).run();
   const take=async name=>open(name,await db.prepare("DELETE FROM vault WHERE name=? AND expires>? RETURNING value").bind(name,Date.now()).first("value"));
   const remove=name=>db.prepare("DELETE FROM vault WHERE name=?").bind(name).run();
-  async function lock(fn){
+  async function lock(fn,{wait=false}={}){
     const owner=crypto.randomUUID();
-    const result=await db.prepare("INSERT INTO vault(name,value,expires) VALUES('lock',?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value,expires=excluded.expires WHERE vault.expires<?").bind(owner,Date.now()+60000,Date.now()).run();
-    if(result.meta.changes!==1)throw Error("ITAD token store busy");
+    const acquire=db.prepare(`INSERT INTO vault(name,value,expires) VALUES('lock',?,?)
+      ON CONFLICT(name) DO UPDATE SET value=excluded.value,expires=excluded.expires
+      WHERE vault.expires<=?`);
+    // Only refresh callers wait. Allow one 20s exchange, with bounded D1 writes.
+    for(let attempt=0;;attempt++){
+      const now=Date.now();
+      const result=await acquire.bind(owner,now+60000,now).run();
+      if(result.meta.changes===1)break;
+      if(!wait||attempt>=16)throw Error("ITAD token store busy");
+      await new Promise(resolve=>setTimeout(resolve,Math.min(50*2**attempt,2000)));
+    }
     try{return await fn();}
     finally{await db.prepare("DELETE FROM vault WHERE name='lock' AND value=?").bind(owner).run();}
   }

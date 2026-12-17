@@ -1,3 +1,4 @@
+import {dealCache} from "./deal-cache.mjs";
 import {boundedText} from "./body.mjs";
 import {run} from "./core.mjs";
 import {exchange,tokenProvider,ExchangeError} from "./oauth.mjs";
@@ -8,7 +9,7 @@ const headers={"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-sto
  "X-Content-Type-Options":"nosniff"};
 const page=(html,status=200)=>new Response(`<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>GameShelf MCP</title>
 <style>body{background:#10191e;color:#edf5f8;font:16px/1.6 system-ui;margin:4vh auto;padding:20px;max-width:500px}input,button{display:block;box-sizing:border-box;width:100%;padding:12px;border:1px solid #50717a;border-radius:8px;margin:4px 0 14px;font:inherit}button{background:#95e8c9;color:#132823;font-weight:600}a{color:#95e8c9}section{padding:16px;background:#1b2b33;border-radius:12px;margin:16px 0}small{color:#bcd5de}body{margin:0 auto;padding:24px 16px 48px;overflow-wrap:anywhere;color-scheme:dark}h1{margin:6px 0 14px;font-size:1.8rem}h2{font-size:1.1rem;margin:0 0 10px;color:#95e8c9}label{display:block;margin-top:12px}code{display:block;padding:10px;background:#10191e;border-radius:6px;user-select:all;font-size:.9rem}input{background:#10191e;color:inherit}input:focus,button:focus,a:focus{outline:3px solid #f4cb76;outline-offset:2px}button{min-height:48px;cursor:pointer}details{margin:10px 0}summary{padding:8px 0;cursor:pointer}section{border:1px solid #2e444e}small{font-size:.875rem}</style>
-<small>GAMESHELF / 1.1.0</small><h1>个人游戏库</h1>${html}</html>`,{status,headers});
+<small>GAMESHELF / 1.1.1</small><h1>个人游戏库</h1>${html}</html>`,{status,headers});
 const back='<p><a href="/setup">返回配置页</a></p>';
 const redirect=url=>new Response(null,{status:303,headers:{...headers,Location:url}});
 const fields=["STEAM_ID64","STEAM_API_KEY","ITAD_API_KEY","ITAD_CLIENT_ID","ITAD_CLIENT_SECRET"];
@@ -29,7 +30,7 @@ export async function site(req,env,mcp){
   }
   if(path==="/mcp"){
     const getAccess=tokenProvider(config,store);
-    return mcp(req,{...config,getAccess});
+    return mcp(req,{...config,getAccess,dealCache:dealCache(store,config.cacheRevision)});
   }
   if(setupRequest){
     let token;
@@ -125,7 +126,7 @@ export async function site(req,env,mcp){
       if(keys.every(k=>config[k])){
         try {
           const output=await run(name,name==="steam_prices"?{appIds:[620]}:{limit:1},local);
-          status=name==="steam_prices"&&!output.results[0]?.prices?"已连接，未返回报价":"已连接";
+          status=name==="steam_prices"&&!output.results[0]?.prices?.deals?.length?"已连接，未返回报价":"已连接";
         }catch(e){
           status=e.message.includes("npm run login")?"请重新连接 ITAD":
             name.startsWith("steam_")&&name!=="steam_prices"?"请核对账号、密钥及可见性":"请核对密钥与授权，或稍后重试";
@@ -152,6 +153,7 @@ export async function site(req,env,mcp){
         next[field]=value;
       }
       if(reset)await store.remove("token");
+      next.cacheRevision=crypto.randomUUID();
       await store.put("config",next);
     });
     return redirect("/setup");

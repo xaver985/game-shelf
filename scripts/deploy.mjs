@@ -1,3 +1,4 @@
+import {deploymentMode, usage} from "./deploy-args.mjs";
 import {spawnSync} from "node:child_process";
 import {readFileSync} from "node:fs";
 import {parseEnv} from "node:util";
@@ -37,6 +38,11 @@ export function deploy(config,invoke,dry=false){
 }
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
+  const mode=deploymentMode(process.argv.slice(2));
+  if(mode==="help"){
+    console.log(usage);
+    process.exit(0);
+  }
   const {writeFileSync,unlinkSync}=await import("node:fs");
   const input=parseEnv(readFileSync(".env.deploy","utf8"));
   deploy(input,(cmd,args)=>{
@@ -47,5 +53,5 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
     if(r.error)throw r.error;
     if(r.status!==0)throw Error("Failed: "+cmd+" "+args[0]);
     return r.stdout;
-  },process.argv.includes("--dry-run"));
+  },mode==="dry");
 }

@@ -103,6 +103,7 @@ test("stdio process speaks newline-delimited MCP without credentials",()=>{
   const result=spawnSync(process.execPath,["src/stdio.mjs"],{
     input:JSON.stringify({...call,method:"tools/list"})+"\n",encoding:"utf8",env:{},timeout:5000
   });
+  assert.ifError(result.error);
   assert.equal(result.status,0);
   assert.equal(JSON.parse(result.stdout).result.tools.length,10);
 });

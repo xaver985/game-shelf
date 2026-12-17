@@ -40,3 +40,11 @@ test("bad filters stop before remote access",async()=>{
   await assert.rejects(call("collection",{categoryId:-1},()=>n++));
   assert.equal(n,0);
 });
+
+test("copy titles join on UUIDs regardless of case",async()=>{
+  const result=await call("collection_copies",{gameId:id},url=>Response.json(
+    url.includes("/copies/")?[{id:7,game:{id:id.toUpperCase()}}]:games
+  ));
+  assert.equal(result.copies[0].gameId,id);
+  assert.equal(result.copies[0].title,"Example");
+});

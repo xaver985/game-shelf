@@ -1,4 +1,4 @@
-import {research} from "./deals.mjs";
+import {research,currentDeals,uuid} from "./deals.mjs";
 import {steam,steamPage} from "./steam.mjs";
 // GameShelf MCP • single-user, read-only Steam and ITAD adapters
 const source = "IsThereAnyDeal • https://isthereanydeal.com/";
@@ -33,7 +33,7 @@ const record = x => x && typeof x==="object" && !Array.isArray(x);
 function gameId(x){
   const id = x?.game?.id ?? x?.gameId ?? x?.id;
   check(typeof id==="string" && id.length>0,"Unknown game ID format");
-  return id;
+  return id.toLowerCase();
 }
 export async function run(name,a,env,send=fetch){
   const def=tools.find(t=>t.name===name);
@@ -80,7 +80,9 @@ export async function run(name,a,env,send=fetch){
     return new Map(rows.map(p=>[gameId(p),p]));
   }
   if(name==="game_details"||name==="wishlist_deals")
-    return research(name,{...a,country:cc,offset,limit,minCut,includeOwned},{api,prices,gameId,steam:k=>steam(k,env,send),source});
+    return research(name,{...a,country:cc,offset,limit,minCut,includeOwned},{
+      api,prices,gameId,source,cache:env.dealCache,steam:k=>steam(k,env,send,{idsOnly:true})
+    });
   if(name==="steam_prices"||name==="check_ownership"){
     check(Array.isArray(appIds)&&appIds.length>0&&appIds.length<=25&&appIds.every(i=>Number.isSafeInteger(i)&&i>0));
     const markets=a.countries??[cc];
@@ -89,9 +91,9 @@ export async function run(name,a,env,send=fetch){
     const keys=[...new Set(appIds)].map(i=>"app/"+i);
     const mapping=await api("/lookup/id/shop/61/v1",keys);
     check(record(mapping),"Invalid lookup");
-    const idOf=k=>typeof mapping[k]==="string"&&mapping[k].length?mapping[k]:null;
+    const idOf=k=>typeof mapping[k]==="string"&&mapping[k].length?mapping[k].toLowerCase():null;
     if(name==="check_ownership"){
-      const library=await steam("library",env,send);
+      const library=await steam("library",env,send,{idsOnly:true});
       const collection=await api("/collection/games/v1");
       check(Array.isArray(collection),"Invalid collection");
       const owned=new Set(library.map(g=>g.appId));
@@ -107,7 +109,10 @@ export async function run(name,a,env,send=fetch){
     const reports=[];
     for(const market of new Set(markets.map(x=>x.toUpperCase()))){
       const table=await prices(ids,market);
-      reports.push({source,country:market,results:keys.map(k=>({steam:k,id:idOf(k),prices:table.get(idOf(k))??null}))});
+      reports.push({source,country:market,results:keys.map(k=>{
+        const id=idOf(k),row=table.get(id);
+        return {steam:k,id,prices:row?{...row,deals:currentDeals(row)}:null};
+      })});
     }
     return a.countries?{markets:reports}:reports[0];
   }
@@ -118,7 +123,7 @@ export async function run(name,a,env,send=fetch){
   }
   if(name==="collection_copies"){
     const {gameId:id,shopId,redeemed}=a;
-    check(id===undefined||(typeof id==="string"&&/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id)));
+    check(id===undefined||uuid(id));
     check(shopId===undefined||(Number.isSafeInteger(shopId)&&shopId>=0));
     check(redeemed===undefined||typeof redeemed==="boolean");
     const rows=await api("/collection/copies/v1");
@@ -129,7 +134,7 @@ export async function run(name,a,env,send=fetch){
     const games=pageRows.length?await api("/collection/games/v1"):[];
     check(Array.isArray(games),"Invalid collection");
     const names=new Map(games.map(g=>[gameId(g),g.title??null]));
-    const copies=pageRows.map(c=>({id:c.id,gameId:c.game.id,title:names.get(c.game.id)??null,
+    const copies=pageRows.map(c=>({id:c.id,gameId:gameId(c),title:names.get(gameId(c))??null,
       shop:c.shop??null,redeemed:c.redeemed??null,price:c.price??null,added:c.added??null}));
     return {source,total:selected.length,offset,nextOffset:offset+limit<selected.length?offset+limit:null,copies};
   }
@@ -148,8 +153,9 @@ export async function run(name,a,env,send=fetch){
   const results=[],missing=[];
   for(const [id,g] of wanted){
     const p=table.get(id);
-    if(!Array.isArray(p?.deals)){missing.push(id);continue;}
-    const deals=p.deals.filter(d=>typeof d.cut==="number"&&d.cut>=minCut);
+    const active=currentDeals(p);
+    if(!active.length){missing.push(id);continue;}
+    const deals=active.filter(d=>d.cut>=minCut);
     if(deals.length)results.push({id,title:g.title??g.game?.title,deals,historyLow:p.historyLow});
   }
   return {...meta,country:cc,excludedOwned:slice.filter(x=>ids.has(gameId(x))).length,missing,results};
@@ -164,7 +170,7 @@ export async function rpc(q,env,send=fetch){
     case "initialize":{
       const v=q.params?.protocolVersion;
       return ok({protocolVersion:["2025-03-26","2025-06-18","2025-11-25"].includes(v)?v:"2025-11-25",
-        capabilities:{tools:{}},serverInfo:{name:"gameshelf-mcp",version:"1.1.0"}});
+        capabilities:{tools:{}},serverInfo:{name:"gameshelf-mcp",version:"1.1.1"}});
     }
     case "ping": return ok({});
     case "tools/list": return ok({tools});

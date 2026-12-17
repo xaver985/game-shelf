@@ -1,7 +1,7 @@
 // Only the account configured by the operator can be queried.
 const positive = n => Number.isSafeInteger(n) && n > 0;
 const minutes = n => Number.isSafeInteger(n) && n >= 0 ? n : null;
-export async function steam(kind,env,send) {
+export async function steam(kind,env,send,{idsOnly=false}={}) {
   const steamid=env.STEAM_ID64;
   if(typeof steamid!=="string" || !/^7656119\d{10}$/.test(steamid)) throw Error("Set STEAM_ID64");
   const library=kind==="library";
@@ -11,7 +11,7 @@ export async function steam(kind,env,send) {
   url.searchParams.set("steamid",steamid);
   if(library){
     url.searchParams.set("key",env.STEAM_API_KEY);
-    url.searchParams.set("include_appinfo","1");
+    url.searchParams.set("include_appinfo",idsOnly?"0":"1");
     url.searchParams.set("include_played_free_games","0");
   }
   try{
@@ -23,7 +23,7 @@ export async function steam(kind,env,send) {
     if(library&&data.game_count!==undefined&&data.game_count!==rows.length)throw Error();
     const unique=new Map();
     for(const g of rows){
-      unique.set(g.appid, library?
+      unique.set(g.appid, idsOnly?{appId:g.appid}:library?
         {appId:g.appid,title:typeof g.name==="string"?g.name:null,minutes:minutes(g.playtime_forever)}:
         {appId:g.appid,priority:minutes(g.priority)});
     }

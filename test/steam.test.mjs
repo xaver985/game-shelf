@@ -28,7 +28,7 @@ function fake(raw,opts){
   if(u.pathname==="/lookup/id/shop/61/v1")
     return Response.json({"app/10":"a","app/20":"b","app/30":"c"});
   assert.equal(u.pathname,"/games/prices/v3");
-  return Response.json([{id:"a",deals:[{price:{currency:u.searchParams.get("country")==="CN"?"CNY":"USD"}}]}]);
+  return Response.json([{id:"a",deals:[{cut:50,price:{amount:10,currency:u.searchParams.get("country")==="CN"?"CNY":"USD"}}]}]);
 }
 test("library totals refer to all pages",async()=>{
   const r=await call("steam_library",{limit:1});

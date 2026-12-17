@@ -1,3 +1,5 @@
+import {tokenProvider} from "../src/oauth.mjs";
+import {dealCache} from "../src/deal-cache.mjs";
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
@@ -214,4 +216,89 @@ test("setup diagnostics are owner-only and do not echo secrets",async()=>{
   assert.equal((await worker.fetch(request(),env,ctx)).status,503);
   env.db.exec("DROP TABLE vault");
   assert.match(await (await worker.fetch(request(),env,ctx)).text(),/DB 绑定/);
+});
+
+test("independent D1 requests reuse one rotation on expiry or concurrent 401s",async()=>{
+  for(const [rejected,lifetime] of [[undefined,3600],["old",3600],[undefined,20]]){
+    const env=config();
+    const stores=await Promise.all([vault(env),vault(env),vault(env)]);
+    await stores[0].write({access:"old",refresh:"first",expires:rejected?null:1});
+    let exchanges=0;
+    const send=async()=>{
+      exchanges++;
+      await new Promise(resolve=>setTimeout(resolve,20));
+      return Response.json({access_token:"new",refresh_token:"rotated",expires_in:lifetime});
+    };
+    const cfg={ITAD_CLIENT_ID:"test",ITAD_CLIENT_SECRET:"fixture"};
+    const tokens=await Promise.all(stores.map(store=>tokenProvider(cfg,store,send)(rejected)));
+    assert.deepEqual(tokens,["new","new","new"]);
+    assert.equal(exchanges,1);
+    assert.equal((await stores[0].read()).refresh,"rotated");
+    assert.equal(env.db.prepare("SELECT count(*) AS n FROM vault WHERE name='lock'").get().n,0);
+    env.db.close();
+  }
+});
+
+test("a stuck D1 lock bounds refresh retries and cannot be released by a waiter",async t=>{
+  const env=config(),store=await vault(env);
+  const delays=[];
+  t.mock.method(globalThis,"setTimeout",(fn,ms)=>{delays.push(ms);queueMicrotask(fn);});
+  await store.lock(async()=>{
+    await assert.rejects(store.lock(()=>assert.fail(),{wait:true}),/store busy/);
+    assert.equal(env.db.prepare("SELECT count(*) AS n FROM vault WHERE name='lock'").get().n,1);
+  });
+  assert.equal(delays.length,16);
+  assert(delays.reduce((a,b)=>a+b,0)<25000);
+  env.db.close();
+});
+
+test("large cache rows are encrypted, bounded and scoped to the saved configuration",async()=>{
+  const env=config();
+  const cache=dealCache(await vault(env),"a");
+  const value=Array.from({length:10000},(_,n)=>[n,crypto.randomUUID()]);
+  await cache.write("mapping",value,Date.now()+60000);
+  const row=env.db.prepare("SELECT value FROM vault WHERE name='deals:v1:mapping'").get();
+  assert(!row.value.includes(value[0][1]));
+  const reader=dealCache(await vault(env),"a");
+  assert.deepEqual((await reader.read("mapping")).value,value);
+  assert.equal(await dealCache(await vault(env),"b").read("mapping"),null);
+  await cache.write("prices","x".repeat(1_300_000),Date.now()+60000);
+  assert.equal(await reader.read("prices"),null);
+  env.db.close();
+});
+
+test("managed MCP pages reuse encrypted prices and mappings until configuration changes",async t=>{
+  const env=config(),store=await vault(env),ctx={access:{aud:env.ACCESS_AUD}};
+  await store.put("config",{STEAM_ID64:"76561190000000000",STEAM_API_KEY:"fixture",ITAD_API_KEY:"fixture"});
+  await store.write({access:"fixture"});
+  const ids=[1,2].map(n=>"aaaaaaaa-0000-4000-8000-00000000000"+n);
+  let lookups=0,prices=0,checks=0;
+  t.mock.method(globalThis,"fetch",async url=>{
+    if(url.includes("GetWishlist"))return Response.json({response:{items:[{appid:1},{appid:2}]}});
+    if(url.includes("GetOwnedGames"))return Response.json({response:{game_count:0}});
+    if(url.includes("/collection/")){checks++;return Response.json([]);}
+    if(url.includes("/waitlist/"))return Response.json(ids.map(id=>({id,title:"Title"})));
+    if(url.includes("/lookup/")){lookups++;return Response.json({"app/1":ids[0],"app/2":ids[1]});}
+    if(url.includes("/prices/")){
+      prices++;
+      return Response.json(ids.map(id=>({id,deals:[{price:{currency:"CNY",amount:10},cut:50}]})));
+    }
+    throw Error("unexpected call");
+  });
+  const page=async offset=>{
+    const response=await worker.fetch(new Request(origin+"/mcp",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/call",params:{name:"wishlist_deals",arguments:{offset,limit:1}}})}),env,ctx);
+    const {result}=await response.json();
+    assert(!result.isError);
+    return JSON.parse(result.content[0].text);
+  };
+  const first=await page(0);
+  assert.equal((await page(first.nextOffset)).games[0].id,ids[1]);
+  assert.deepEqual([checks,lookups,prices],[2,1,1]);
+  const save=await worker.fetch(new Request(origin+"/save",{method:"POST",headers:{Origin:origin},
+    body:new URLSearchParams({STEAM_API_KEY:"other"})}),env,ctx);
+  assert.equal(save.status,303);
+  await page(1);
+  assert.deepEqual([checks,lookups,prices],[3,2,2]);
+  env.db.close();
 });

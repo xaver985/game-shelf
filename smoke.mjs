@@ -13,7 +13,7 @@ async function check(name,args,validate){
     process.exitCode=1;
   }
 }
-await check("steam_prices",{appIds:[620],country:"CN"},r=>!!r.results[0].prices);
+await check("steam_prices",{appIds:[620],country:"CN"},r=>!!r.results[0].prices?.deals?.length);
 if(process.argv.includes("--personal")){
   await check("collection",{limit:1},r=>Array.isArray(r.games));
   await check("waitlist_deals",{limit:1},r=>Array.isArray(r.results));

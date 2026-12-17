@@ -1,3 +1,13 @@
+# GameShelf MCP 1.1.1
+
+- Reject unknown deployment arguments before running Wrangler, including on the managed and button paths. Help and dry runs never apply migrations.
+- Batch Steam lookups and regional price requests with bounded concurrency. The largest offline wishlist fixture now uses 40 external calls on its first page and 10 on a cached next page, down from 130 per page.
+- Reuse confirmed mappings for up to six hours and ranked prices for up to a minute in stdio and managed mode. Each page still reads the current personal lists. The managed Worker encrypts the two cache entries in the existing vault.
+- Filter expired or malformed offers consistently. Count missing prices before user filters and compare game UUIDs case-insensitively.
+- Let concurrent managed OAuth requests wait for a rotation and reuse the refreshed token.
+
+Upgrade with the existing D1 database and VAULT_KEY. No schema migration or new credential is needed.
+
 # GameShelf MCP 1.1.0
 
 Deploy a private Worker from the [mobile setup guide](DEPLOY.md). The managed template requests its D1 binding and applies migrations before publishing. Configure owner-only Access, Managed OAuth, and a custom hostname separately.
