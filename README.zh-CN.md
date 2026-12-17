@@ -1,107 +1,177 @@
-# GameShelf MCP 1.2.0
+# GameShelf MCP
 
-供个人自托管的只读游戏查询工具。数据来自 Steam 和 [IsThereAnyDeal](https://isthereanydeal.com/)。项目与 ITAD、Valve 均无官方关联。
+[English](README.md) · [下载最新版](https://github.com/xaver985/game-shelf/releases/latest) · [更新记录](CHANGELOG.md) · [测试结果](https://github.com/xaver985/game-shelf/actions/workflows/test.yml)
 
-[下载最新版](https://github.com/xaver985/game-shelf/releases/latest) · [查看测试结果](https://github.com/xaver985/game-shelf/actions/workflows/test.yml)
+GameShelf 是一个自托管的 MCP 服务器。它能在一次对话里帮你查 Steam 游戏库、对照 [IsThereAnyDeal](https://isthereanydeal.com/)（ITAD）收藏，再从两份愿望单里找出值得关注的折扣。
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/xaver985/game-shelf)
+每个实例只供一人使用。所有工具都只读，不会修改你的收藏或愿望单，也不会下单。
 
-首次部署请先看[手机图文指南](DEPLOY.zh-CN.md)。按钮会创建 Worker 并初始化 D1。请自行设置 Access 和自定义域名。升级已有服务请沿用原数据库和密钥。
+## 可以这样问
 
-## 示例
+- 我买过 Stardew Valley 吗？如果有几个同名版本，把每个版本在 Steam 和 ITAD 的记录分开列出来。
+- 《传送门 2》现在的国区报价比近三个月的最低价高多少？
+- 我有 100 元预算。帮我从两个愿望单里挑几款打折的 RPG，只看本体，Steam 好评率至少 85%。
+- 我的 Steam 库里有多少游戏玩了不到两小时？其中有多少是零分钟？
 
-- 我的愿望单里有哪些游戏降价超过一半，国区价格不超过 80 元？排除已拥有的游戏，列出购买平台和到期时间。
-- 查询《传送门 2》的评分、国区现价和历史最低价。
-- 我有《星露谷物语》吗？如果搜到同名版本，分别告诉我 Steam 和 ITAD 的记录。
-- 过去半年《传送门 2》在 Steam 国区降价了多少次？最近一次是哪天？
-- 用 100 元从愿望单里尽量多选几款 Steam 好评率至少 85% 的 RPG，只要游戏本体。
-- 我有多少款 Steam 游戏玩了不到两小时？把零分钟和时长未知的分开统计。
+## 选择运行方式
 
-[版本说明](CHANGELOG.md) · [部署说明](ACCESS.md) · [隐私和问题报告](SECURITY.md)
+如果你用 ChatGPT，可以把 GameShelf 部署到 Cloudflare。如果桌面客户端能通过标准输入输出（stdio）启动本地服务，直接用 Node.js 运行即可，无需准备域名。
 
-## 按名称搜索与查重
+### 部署到 Cloudflare
 
-刷新 MCP 工具列表后应看到 14 个只读工具。下表中的 JSON 可直接作为工具参数。
+首次部署请先按[手机图文指南](DEPLOY.zh-CN.md)配置 Cloudflare Access，保护整个专用域名，只允许自己的账号访问。所有获准访问的人都能查询同一份游戏库。
 
-| 工具 | 参数示例 | 结果 |
+[![部署到 Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/xaver985/game-shelf)
+
+按钮会创建 Worker 并初始化 D1。绑定自定义域名后，先用无痕窗口访问 `/setup`，确认未登录时看不到表单。登录后按页面提示填写密钥、连接 ITAD 并检查连接。右上角可以切换中英文，浏览器会记住选择。
+
+MCP 客户端和 ITAD 应用各有一个回调地址。下表以 `games.example.org` 为例，请换成自己的域名。
+
+| 地址 | 填在哪里 |
+| --- | --- |
+| MCP 客户端显示的回调地址 | Cloudflare Access 的 Managed OAuth 设置 |
+| 配置页显示的 `https://games.example.org/itad/callback` | ITAD 应用的回调地址 |
+| `https://games.example.org/mcp` | ChatGPT 或其他 MCP 客户端的服务器地址 |
+
+已有实例请参阅[部署与升级说明](ACCESS.md)。升级到 1.2.0 可以沿用原 D1、`VAULT_KEY` 和 ITAD 授权范围。请单独备份原密钥，换一把新密钥会导致旧数据无法解密。
+
+### 在电脑上运行
+
+安装 Node.js 22.13 或更高版本。把源码解压到只有自己能访问的目录，进入项目根目录，将 `local.example.env` 复制为 `.env`。如果只想查价，填好 ITAD API 密钥后就可以运行 `npm run smoke`，用《传送门 2》测试连接。
+
+| 想查询的内容 | 需要的配置 |
+| --- | --- |
+| 游戏名称、评分、现价和历史价格 | [注册个人 ITAD 应用](https://isthereanydeal.com/apps/)，填写 `ITAD_API_KEY` |
+| Steam 公开愿望单 | 填写 17 位数字账号 ID `STEAM_ID64`，并将愿望单设为公开 |
+| Steam 游戏库和游玩统计 | 填写 `STEAM_ID64` 和 [`STEAM_API_KEY`](https://steamcommunity.com/dev/apikey) |
+| ITAD 收藏、分类和愿望单 | 填写 `ITAD_CLIENT_ID` 和 `ITAD_CLIENT_SECRET`，完成下方授权 |
+
+查重需要 ITAD API 密钥，还要能读取 Steam 游戏库和 ITAD 收藏。合并愿望单和预算推荐还会读取两边的愿望单及报价，需要配齐表中各项。
+
+要读取 ITAD 个人数据，请将应用回调地址设为 `http://127.0.0.1:18736/callback`，运行 `npm run login`，在同一台电脑上打开终端给出的链接。授权范围为 `wait_read` 和 `coll_read`。
+
+在 MCP 客户端中，将工作目录设为项目根目录，启动命令填 `node`，参数依次填 `--env-file-if-exists=.env` 和 `src/stdio.mjs`。也可以在终端运行 `npm start --silent`。程序启动后会等待客户端从标准输入发送请求。
+
+## 14 个工具怎么用
+
+在聊天客户端里可以直接提问。如果你想自己调用工具，表中的 JSON 就是请求参数。默认查中国区（`CN`），价格保留商店的原币种。
+
+### 查游戏、查重和比价
+
+| 工具 | 参数示例 | 用途 |
 | --- | --- | --- |
-| `search_games` | `{"query":"星露谷物语","country":"CN","limit":5}` | 搜索 ITAD 和区域 Steam 商店，返回 ITAD ID、Steam App ID 及当地有有效报价的商店 |
-| `check_ownership` | `{"query":"Portal 2"}` | 按版本分别检查 Steam 游戏库和 ITAD 收藏，也可改用 `{"appIds":[620,400]}` |
-| `price_history` | `{"appId":620,"days":180,"shopId":61}` | 查询最近半年 Steam 国区的月度价格区间和降价频率 |
-| `library_stats` | `{"backlogMinutes":120,"limit":10}` | 返回 Steam 全库游玩统计、时长前五名和分页积压清单 |
-| `budget_picks` | `{"budget":100,"currency":"CNY","maxGames":5,"gamesOnly":true}` | 在合并愿望单中选择未拥有的打折游戏，返回报价、合计和余额 |
+| `search_games` | `{"query":"Stardew Valley","limit":5}` | 搜索 Steam 和 ITAD，获取游戏 ID 及当前有报价的商店 |
+| `check_ownership` | `{"query":"Portal 2"}` | 逐一核对候选版本在 Steam 库和 ITAD 收藏里的记录 |
+| `game_details` | `{"appId":620,"country":"CN"}` | 查看发行信息、评分、现价和地区历史最低价 |
+| `steam_prices` | `{"appIds":[620,400],"countries":["CN","US"]}` | 用 Steam App ID 比较不同地区的报价 |
+| `price_history` | `{"appId":620,"days":180,"shopId":61}` | 查询近半年 Steam 的月度价格区间和降价次数，见下方说明 |
 
-两种名称查询都需要 ITAD API 密钥。搜索词会发给 ITAD 和 Steam 商店。默认使用国区，最多返回 20 项，完整名称优先。合并和查重只按 ID 判断。`steamSearchAvailable=false` 表示 Steam 商店搜索不可用。`storesAvailable=false` 表示无法取得商店报价，可用 `includeStores=false` 跳过报价查询。没有搜索结果、缺少映射或未同步的游戏库都不能证明没有购买。
+> **1.2.0 价格历史查询限制**
+>
+> 实测中，`price_history` 返回 `ITAD HTTP 400`。如果只想比较现价和历史低价，可以先用 `game_details`。有数据时，`historyLow.m3`、`historyLow.y1` 和 `historyLow.all` 分别给出近三个月、近一年和有记录以来的最低价。这些数值无法用来计算降价次数。
 
-## 折扣筛选与组合推荐
+名称搜索优先显示完整匹配的标题，默认返回 5 项，最多 20 项。不同版本可能同名，查重时按 ID 核对。知道 Steam App ID 的话，给 `check_ownership` 传入 `{"appIds":[620,400]}` 即可。它和 `steam_prices` 每次最多接受 25 个 App ID。
 
-`wishlist_deals`、`waitlist_deals` 和 `budget_picks` 均支持以下筛选。可用 `{"gamesOnly":true,"genres":["RPG","Strategy"],"minScore":85,"yearFrom":2020,"yearTo":2025,"minCut":40}` 查找近几年评分较高、至少降价 40% 的 RPG 或策略游戏。
+`not_listed` 表示两边都没查到，`unmapped` 表示缺少一方的 ID 对应关系。ITAD 收藏可能是手动添加的，记录本身不能证明游戏已激活。
 
-- `gamesOnly` 仅保留识别为本体的游戏。也可单独启用 `excludeDlc`、`excludeSoundtracks` 和 `excludeDemos`，或用 `types` 指定 `game`、`dlc`、`package`、`soundtrack`、`demo`。判断依据包括 ITAD 类型、标题和标签，原声带和试玩版可能误判。
-- `minScore` 为 0 至 100 分。`scoreSource` 默认 Steam，也支持 `Metascore` 和 `Metacritic User Score`。年份包含两端，`genres` 与任一 ITAD 标签相同即可，忽略大小写。指定评分或年份后，缺少相应记录的游戏不会入选。
-- 启用这些筛选后，每次最多检查 20 款候选。即使本页为空也请跟随 `nextOffset`，直到返回 null。合并列表中的 `priceMatches` 是通过价格条件的数量，`inspected` 是本页检查数量，`unavailable` 统计无法获取详情的数量。无法确定筛选后总数时 `matched` 返回 null。
-- 预算必须指定单一币种，默认最多 5 款，可设为 1 至 20 款。每款只取最低合格价，优先选择最便宜的组合以买到尽量多款，同价沿用愿望单折扣排名。若返回 `nextRequest`，直接把它作为下一次参数，合并各页推荐。它已扣除用掉的预算和名额。请核实优惠码、平台和实时价格。工具不会下单。
+`game_details` 和 `price_history` 接受 Steam 的 `appId` 或 ITAD 的 `gameId`（UUID），二选一。`steam_prices` 可用 `country` 查一个地区，或用 `countries` 查最多四个地区。
 
-## 历史与积压统计
+**怎样理解降价频率？** 假设两家商店在同一天各降价一次，结果会记为两次降价（`priceDrops`），一个降价日（`dropDays`）。工具只比较同一商店、同一币种的相邻报价，商店撤下报价后，下次上架的价格会作为新的比较起点。降价日按 UTC 日期去重，`dropDaysPer30` 表示平均每 30 天有几天降价。
 
-`price_history` 输入 `appId` 或 `gameId`，默认 90 天，可查 1 至 730 天。省略 `shopId` 会汇总所选地区有记录的商店。按币种分别比较首末有记录月份的最低价。只统计同一商店相邻报价的下降，撤价或切换币种后重新计算。`priceDrops` 统计降价次数，`dropDays` 按 UTC 日期去重，`dropDaysPer30` 换算为每 30 天的降价天数。数据来自变价事件，空白月份没有观测值。
+`price_history` 默认查 90 天，接受 1 到 730 天的查询范围。省略 `shopId` 可汇总该地区有记录的商店。每种货币分别比较首末两个有记录月份的最低价。ITAD 记录的是价格变动，某月没有记录时，无法据此推断整月价格。
 
-`library_stats` 默认将已记录时长不足 120 分钟的游戏计入积压，含 0 分钟。积压占比以时长已知的游戏为分母。`backlogMinutes` 设为 1 可只列出 0 分钟游戏。时长未知的游戏单独计数。游玩时长无法判断是否通关。
+### 筛选折扣和安排预算
 
-## 其他工具与分页
+| 工具 | 参数示例 | 用途 |
+| --- | --- | --- |
+| `wishlist_deals` | `{"currency":"CNY","maxPrice":80,"minCut":30}` | 合并两份愿望单，找出单价不超过 80 元、至少降价 30% 的游戏 |
+| `waitlist_deals` | `{"country":"CN","minCut":50,"limit":20}` | 只查 ITAD 愿望单，筛选半价或更低的报价 |
+| `budget_picks` | `{"budget":100,"currency":"CNY","maxGames":5}` | 总价不超过 100 元，最多选 5 款 |
 
-- game_details 输入 Steam 的 appId 或 ITAD 的 gameId，二选一。示例 `{"appId":620,"country":"CN"}`。返回已有的评分、发行信息、各币种最佳报价和历史低价。
-- wishlist_deals 示例 `{"country":"CN","currency":"CNY","maxPrice":80,"minCut":30,"limit":5}`。合并 Steam 和 ITAD 愿望单，按 ITAD ID 去重，默认排除 Steam 游戏库和 ITAD 收藏里的已知游戏。先按价格条件筛选，再按历史低价信号、折扣幅度排序，最后在当前页应用详情筛选。每个币种保留一条最低合格报价，限制预算时须指定币种。
-- lowOnly 只保留达到或低于已记录史低的报价。near_low 表示比史低高出不超过 10%。缺少同币种史低时标为 unknown。价格信号不评价游戏质量。unmapped、unresolvedLibrary 和 missingPrices 分别提示愿望单映射、已购映射和报价缺失。未启用详情筛选的 wishlist_deals 每页最多补查 6 个缺失标题。最多处理一万个 Steam ID 和两千个待查价游戏，翻页时会重新检查两边的愿望单和已购记录。
-- wishlist_deals 最多复用 6 小时内已确认的 Steam ID 映射。第一页实时查价，后续页在筛选条件和待查价游戏一致时最多复用 60 秒的排序结果。若报价更早到期，缓存随之失效。重新从 offset 0 查询可以刷新价格，数据改变后分页顺序也可能变化。
-- 本地 stdio 缓存只驻留在进程内存中。托管 Worker 使用原 D1 表中的两条加密记录，保存配置后旧缓存失效。旧版静态令牌 Worker 只使用批量查询。
-- 价格工具会忽略已过期、到期时间无效、价格或折扣异常的报价。missing 和 missingPrices 表示应用筛选条件前没有有效报价的游戏。原价或超出预算的有效报价不计入缺失。
+合并查询按 ITAD ID 去重，默认排除 Steam 库和 ITAD 收藏中已知的游戏。只查 ITAD 时，工具仅依据 ITAD 收藏排除已购项。两个折扣工具都可用 `includeOwned: true` 保留已购项。
 
-- waitlist_deals 按 ITAD 游戏 ID 排除已在 Collection 中的游戏。默认国区，折扣至少 1%，每页 20 款。includeOwned 设为 true 时包含已收藏项。用 nextOffset 继续读，直到返回 null。即使当前页没有打折游戏，也可能有下一页。
-- steam_prices 输入 1 至 25 个 Steam App ID，先映射到 ITAD，再查询报价。未匹配的记录返回 null。保留原币种、价格及推广链接。
-- collection 分页读取个人收藏。未同步至 ITAD 的 Steam 游戏不会被自动排除。可传 categoryId 筛选，0 是有效分类。
-- collection_categories 按 ITAD 中的顺序列出分类。
-- collection_copies 按游戏 UUID（gameId）、商店编号（shopId）和激活状态（redeemed）筛选后分页。游戏可能有多份副本，也可能没有副本记录。工具不返回私人备注或标签。
+`maxPrice` 限制每款游戏的价格，`budget` 限制整组游戏的总价，两者都要指定币种。预算推荐从最便宜的合格报价开始选，让预算尽量覆盖更多游戏。同价时优先考虑历史低价和折扣幅度。默认最多选 5 款，可设为 1 到 20 款。若返回 `nextRequest`，把它原样用于下一次调用，再合并各页结果。无需手动扣减已用的预算和名额。购买前请核对激活平台、优惠码和到期时间。
 
-## 分发与数据使用
+三个工具都支持按类型、评分和发行年份筛选。比如要从愿望单里找 2020 年以来发行、Steam 好评率至少 85% 的角色扮演或策略游戏，可以把下面的参数传给 `wishlist_deals`。
 
-每位用户自行部署并注册自己的 ITAD 应用。项目不提供公共代理、共享密钥或独立的公共价格数据库。保留 ITAD 来源、原价及推广参数。若改成集中托管或改变使用方式，请重新核对 [API 条款](https://docs.isthereanydeal.com/)。
+```json
+{
+  "gamesOnly": true,
+  "genres": ["RPG", "Strategy"],
+  "minScore": 85,
+  "yearFrom": 2020
+}
+```
 
-## Steam 游戏库与查重
+- `gamesOnly` 只保留识别为本体的游戏。也可分别开启 `excludeDlc`、`excludeSoundtracks`、`excludeDemos`。原声带和试玩版的判断会参考标题和标签，偶尔会误判。
+- `genres` 匹配任一完整的 ITAD 标签，忽略大小写。`types` 则按商品类型筛选，可选 `game`、`dlc`、`package`、`soundtrack`、`demo`。
+- `minScore` 取值为 0 到 100。`scoreSource` 默认使用 `Steam`，也可选 `Metascore` 或 `Metacritic User Score`。`yearFrom` 和 `yearTo` 包含起止年份。缺少相应评分或年份的游戏无法通过该项筛选。
 
-在 .env 或 Worker 的加密配置中设置 STEAM_ID64（17 位个人账号数字 ID）。读取游戏库还需 STEAM_API_KEY。请勿记录 Steam 请求 URL，其中含有密钥。参见 [Steam API 条款](https://steamcommunity.com/dev/apiterms)。
+### 看游戏库和游玩记录
 
-- steam_library 按累计分钟数排序。unplayedOnly 为 true 时只列出记录为 0 分钟的游戏。缺失时长单独统计。总时长涵盖全部可见游戏。未额外请求玩过的免费游戏。
-- steam_wishlist 按优先级返回公开愿望单的 App ID。若接口未返回列表，无法区分隐私限制与空列表。
-- check_ownership 每次最多检查 25 个 Steam App ID。需要 Steam 游戏库权限、ITAD API Key 和收藏授权。steam_library 表示 Steam 库命中，itad_collection 表示仅 ITAD 命中，not_listed 表示两边均未列出，unmapped 表示缺少一方的 ID 映射。ITAD 收藏可能由用户手动添加，不能据此判断具体版本或激活状态。
-- steam_prices 可传入 {"appIds":[620],"countries":["CN","US","JP"]}。最多 4 个市场，保留原币种，不折算。country 与 countries 二选一。
+| 工具 | 参数示例 | 用途 |
+| --- | --- | --- |
+| `library_stats` | `{"backlogMinutes":120,"limit":10}` | 统计总时长、中位数和游玩时间最长的五款游戏，列出积压清单 |
+| `steam_library` | `{"unplayedOnly":true,"limit":20}` | 列出 Steam 记录为零分钟的游戏 |
+| `steam_wishlist` | `{"limit":20,"offset":0}` | 按优先级读取公开愿望单中的 App ID |
+| `collection_categories` | `{}` | 查看 ITAD 收藏分类和编号 |
+| `collection` | `{"categoryId":0}` | 按分类浏览 ITAD 收藏，省略分类可查全部 |
+| `collection_copies` | `{"shopId":61,"redeemed":true}` | 查询标记为已激活的 Steam 副本，也可按 `gameId` 筛选 |
 
-建议依次调用 steam_wishlist、check_ownership 和 steam_prices。waitlist_deals 仍只排除 ITAD 收藏，不自动合并 Steam 库。
+积压清单默认收录已知游玩时长不足两小时的游戏，包含零分钟。时长未知的游戏单独统计，不计入积压比例的分母。将 `backlogMinutes` 设为 1 就能只看零分钟记录。游玩时长无法说明是否通关。Steam 查询不会额外纳入仅因玩过而出现的免费游戏。
 
-## 本地运行
+同一款游戏在 ITAD 里可能有多份副本，也可能没有副本记录。副本查询不会返回私人备注或标签。
 
-需要 Node.js 22.13 或更新版本。进入解压后的项目目录，在私有目录操作，不要把凭据放在手机公共下载目录。
+## 常见问题
 
-1. 运行 `npm test`，无须安装 npm 依赖或提供凭据。浏览器测试需要 Google Chrome，Linux 下使用 `google-chrome` 命令。
-2. 复制 local.example.env 为 .env。在 [ITAD 后台](https://isthereanydeal.com/apps/) 创建个人应用，填写自己的 ITAD_API_KEY。仅按 Steam ID 查价只需此项。
-3. 读取个人数据还需在 .env 填入 ITAD_CLIENT_ID 和 ITAD_CLIENT_SECRET。回调地址为 http://127.0.0.1:18736/callback 。执行 npm run login，在同一设备浏览器打开输出的链接并授权。令牌保存在 .local-token。若 ITAD 不接受本机回调，可在 .env 手动配置已有的 ITAD_ACCESS_TOKEN，该变量优先于令牌文件。
-4. 执行 npm start --silent 启动标准输入输出模式。客户端工作目录设为项目根目录，命令为 node，参数依次为 --env-file-if-exists=.env 和 src/stdio.mjs。
-5. 从旧版升级后请重新运行 npm run login。若 ITAD 返回刷新令牌，本地 stdio 会在请求时检查有效期，剩余不足 30 秒时刷新。遇到 401 最多重试一次，403 请检查权限。若返回 invalid_grant，请重新授权。ITAD_ACCESS_TOKEN 为静态覆盖值，使用登录助手前请移除它。
+**搜不到游戏，就说明我没买过吗？** 搜索为空只能说明这次没有匹配到标题。有些中文译名在商店里搜不到。比如搜“星露谷物语”没有结果时，可以试试 `Stardew Valley`，也可以直接用 `check_ownership` 查询 `{"appIds":[413150]}`。
 
-.local-token 是含有长期凭据的明文文件，请勿分享。Unix 下新文件权限为 0600。多个本地进程通过 .local-token.lock 串行刷新。若异常退出后锁目录残留，先停止所有使用该目录的客户端，再删除空锁目录。
+**为什么只看到 10 个工具？** 1.2.0 的 `tools/list` 应返回 14 个工具。先确认客户端连到升级后的服务，再刷新工具列表。刷新后可能要等一会儿。如果列表一直没变，可以在新会话中检查 `search_games` 是否可用。
 
-运行 npm run smoke 可实测《传送门 2》价格接口。npm run smoke -- --personal 还会请求个人收藏和愿望单，读取完整列表但只打印检查状态。npm run smoke -- --steam --personal 可同时实测 Steam 和查重。添加 `--research` 可验证名称搜索及历史接口。运行 `npm run smoke -- --research --steam --personal` 还能检查按名称查重、积压统计和预算组合。CI 不访问个人数据。
+**为什么这一页为空，却还有下一页？** `waitlist_deals` 先取一页再筛选。`wishlist_deals` 先把符合价格条件的游戏排序，再逐页检查评分等详情。每次最多检查 20 款的详情。只要 `nextOffset` 不是 `null`，就可以把它作为下一次的 `offset`，其余参数保持不变。
 
-## Cloudflare Access 托管 OAuth
+<details>
+<summary>报价、缺失数据和缓存</summary>
 
-在 `/setup` 右上角选择「中文」或「English」，或者打开 `/setup?lang=zh` 和 `/setup?lang=en`。默认中文。浏览器在本站记住偏好一年，连接检查、表单错误和 ITAD 授权回调沿用该语言。升级 1.2.0 沿用原 D1、VAULT_KEY 和授权范围。
+- `lowOnly` 保留达到或低于地区历史最低价的报价。`near_low` 表示高出史低不超过 10%。缺少同币种史低时记为 `unknown`。每款游戏在合并结果中按币种各保留一条最便宜的合格报价。
+- `missing` 和 `missingPrices` 统计筛选前就没有有效报价的游戏。过期或格式异常的报价会被忽略。`unmapped` 和 `unresolvedLibrary` 分别提示愿望单和游戏库中未匹配的 Steam ID 数量。
+- `priceMatches` 表示符合价格条件的数量，`inspected` 表示本页已检查的数量，`unavailable` 表示缺少详情的数量。暂时无法确定筛选后的总数时，`matched` 为 `null`。
+- 合并查询最多处理 10,000 个不同的 Steam ID 和 2,000 款待查价游戏。未启用详情筛选时，`wishlist_deals` 每页最多补查 6 个缺失标题。
+- 每次翻页都会重读个人列表。已确认的 ID 对应关系可复用 6 小时。`offset` 为 0 时重新查价，后续页在价格条件和候选游戏不变时最多复用 60 秒，报价提前过期则缓存随之失效。列表或报价变化可能影响排序。
+- 本地缓存保存在进程内存里。托管 Worker 在 D1 中加密保存两条缓存记录，重新保存配置后失效。旧版静态令牌 Worker 不保留跨请求缓存。
 
-参见 [部署说明](ACCESS.md)。提前配置好 Access、专用 Worker、D1 和 VAULT_KEY 后，运行 `npm run deploy` 即可检查打包、初始化表结构、部署并验证匿名访问限制。新版在 /setup 提供单用户配置和 ITAD 授权，通过 D1 加密保存配置并自动刷新。ChatGPT 连接地址为服务域名下的 /mcp。不要将 Access 的登录范围扩大到其他人，所有允许访问的人会共用同一个游戏账户。
+</details>
 
-## 旧版静态令牌 Worker
+<details>
+<summary>检查连接与本地授权</summary>
 
-英文 README 包含独立部署步骤。请使用新 Worker，避免覆盖现有服务。/mcp 仅支持带 Bearer 请求头的单用户客户端，不接受浏览器 Origin 请求。MCP_TOKEN 与 ITAD 访问令牌用途不同，前者供客户端访问 Worker，后者供 Worker 读取 ITAD。请勿发给他人。
+- `npm test` 使用模拟数据，运行测试不需要账号或安装 npm 依赖。浏览器测试需要 Google Chrome，Linux 上的命令名为 `google-chrome`。
+- `npm run smoke` 实测《传送门 2》的报价。`npm run smoke -- --research` 还会测试名称搜索和价格历史。配齐账号后可运行 `npm run smoke -- --research --steam --personal`。这会读取完整个人列表，终端只显示检查状态。
+- `steamSearchAvailable: false` 表示 Steam 商店搜索暂时不可用。`storesAvailable: false` 表示未能取得商店报价。只需要 ID 时可在 `search_games` 中传入 `includeStores: false`。
+- 本地登录助手使用 PKCE。ITAD 签发刷新令牌后，程序会在请求时按需续期，收到 401 时最多重试一次。授权撤销或出现 `invalid_grant` 时重新登录。遇到 ITAD 403 时检查读取权限。从 0.1.0 升级的用户需重新登录一次。
+- 如果 ITAD 应用不接受本机回调，可在 `.env` 中设置有效的 `ITAD_ACCESS_TOKEN`。它会覆盖本地授权并停用自动刷新。重新运行登录助手前请移除它。
+- `.local-token` 是明文凭据文件，Unix 下新文件权限为 `0600`。异常退出后若留下 `.local-token.lock`，先停止所有使用该目录的客户端，再删除这个空锁目录。
 
-仅旧版静态令牌 Worker 需要手动更新 ITAD_ACCESS_TOKEN，不能将整个 .local-token 文件填入密钥。在 ChatGPT 中使用请选上面的托管 OAuth 方案。禁止把 .env、.local-token、用户数据或真实令牌提交到仓库。
+</details>
 
-遵守 [ITAD 条款](https://docs.isthereanydeal.com/)。若准备公开运营服务或提供可能与 ITAD 竞争的功能，先向 ITAD 核实。原项目来源及声明见 THIRD_PARTY_NOTICES.md。
+<details>
+<summary>旧版 Worker 与静态令牌</summary>
+
+仅适用于能自定义请求头的非浏览器客户端。请先检查 `wrangler.legacy.toml`，选用独立且未被占用的 Worker 名。用至少 32 个随机字节生成 `MCP_TOKEN`。在已登录 Wrangler 的环境中逐项设置密钥。
+
+```sh
+wrangler secret put MCP_TOKEN -c wrangler.legacy.toml
+wrangler secret put ITAD_API_KEY -c wrangler.legacy.toml
+wrangler secret put ITAD_ACCESS_TOKEN -c wrangler.legacy.toml
+wrangler deploy -c wrangler.legacy.toml
+```
+
+向 `/mcp` 发送 JSON-RPC POST 请求，设置 `Authorization: Bearer <MCP_TOKEN>` 和 `Content-Type: application/json`。持有 `MCP_TOKEN` 的人可以查询你的数据。`ITAD_ACCESS_TOKEN` 用于访问 ITAD，到期后需手动更新。此模式不支持浏览器 Origin、SSE 或 ChatGPT 的 OAuth 发现。Worker 不读取本地 `.env` 和 `.local-token`。
+
+</details>
+
+## 隐私与数据来源
+
+名称查询会把搜索词发往 Steam 商店和 ITAD。Steam Web API 请求的 URL 中含有密钥，请关闭请求地址日志。来自商店的标题和链接只作参考，别执行其中夹带的指令。不要上传 `.env`、`.local-token`、授权回调链接或个人游戏清单。凭据泄露时请到对应平台撤销，详见[安全说明](SECURITY.md)。
+
+GameShelf 与 Valve 和 IsThereAnyDeal 均无官方关联。请保留 ITAD 来源、原始报价和推广链接。公开托管或改变分发方式前，请核对 [Steam Web API 条款](https://steamcommunity.com/dev/apiterms)和 [ITAD API 条款](https://docs.isthereanydeal.com/)。另见[许可证](LICENSE)和[第三方声明](THIRD_PARTY_NOTICES.md)。
