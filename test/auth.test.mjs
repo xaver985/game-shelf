@@ -105,7 +105,7 @@ test("stdio process speaks newline-delimited MCP without credentials",()=>{
   });
   assert.ifError(result.error);
   assert.equal(result.status,0);
-  assert.equal(JSON.parse(result.stdout).result.tools.length,10);
+  assert.equal(JSON.parse(result.stdout).result.tools.length,14);
 });
 
 test("token endpoint receives an explicitly encoded form and optional null fields",async()=>{

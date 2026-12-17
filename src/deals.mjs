@@ -1,3 +1,7 @@
+import {history} from "./history.mjs";
+import {filterOffers,needsInfo} from "./filters.mjs";
+import {moneyUnits,affordable,pickGames} from "./budget.mjs";
+
 export const uuid=x=>typeof x==="string"&&/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(x);
 const valid=ok=>{if(!ok)throw Error("Invalid arguments");};
 const signals=["at_low","near_low","above_low","unknown"];
@@ -94,14 +98,17 @@ async function rankedPrices(ids,a,prices,cache){
   return snapshot;
 }
 
-export async function research(name,a,{api,prices,steam,gameId,source,cache}){
+export async function research(name,a,{api,prices,steam,gameId,source,cache,infoLimit=()=>20}){
   const info=id=>api("/games/info/v2?id="+encodeURIComponent(id),undefined,true);
   const {country,offset,limit}=a;
-  if(name==="game_details"){
+  if(name==="game_details"||name==="price_history"){
+    valid(a.days===undefined||(Number.isInteger(a.days)&&a.days>=1&&a.days<=730));
+    valid(a.shopId===undefined||(Number.isSafeInteger(a.shopId)&&a.shopId>0));
     valid((a.appId===undefined)!==(a.gameId===undefined));
     valid(a.appId===undefined?uuid(a.gameId):Number.isSafeInteger(a.appId)&&a.appId>0);
     const id=a.gameId?.toLowerCase()??(await lookup([a.appId],api)).get(a.appId);
     if(!id)return {source,appId:a.appId,status:"unmapped"};
+    if(name==="price_history")return {source,appId:a.appId,...await history(id,a,api)};
     const g=await info(id);
     const p=(await prices([id],country)).get(id);
     const names=xs=>xs?.slice(0,8).map(x=>x.name??x);
@@ -114,6 +121,11 @@ export async function research(name,a,{api,prices,steam,gameId,source,cache}){
   valid(a.currency===undefined||typeof a.currency==="string"&&/^[A-Z]{3}$/.test(a.currency));
   valid(a.maxPrice===undefined||a.currency&&Number.isFinite(a.maxPrice)&&a.maxPrice>=0);
   valid(a.lowOnly===undefined||typeof a.lowOnly==="boolean");
+  const planning=name==="budget_picks";
+  if(planning){
+    valid(a.currency&&moneyUnits(a.currency).units(a.budget)!==null);
+    valid(a.maxGames===undefined||(Number.isInteger(a.maxGames)&&a.maxGames>=1&&a.maxGames<=20));
+  }
   const [wishes,library]=await Promise.all([steam("wishlist"),steam("library")]);
   const wait=await api("/waitlist/games/v1");
   const collection=await api("/collection/games/v1");
@@ -140,16 +152,42 @@ export async function research(name,a,{api,prices,steam,gameId,source,cache}){
   const ids=[...games.keys()].filter(id=>a.includeOwned||!owned.has(id));
   if(ids.length>2000)throw Error("Wishlist too large");
   const {results,missingPrices}=await rankedPrices(ids,a,prices,cache);
-  const page=results.slice(offset,offset+limit).map(({id,offers})=>({
+  const summary={source:["Steam",source],country,merged:games.size,excludedOwned:games.size-ids.length,
+    unresolvedLibrary,unmapped:missing.length,unmappedSample:missing.slice(0,10),missingPrices,offset};
+  const candidates=planning?affordable(results,a):results;
+  const advanced=needsInfo(a);
+  const size=advanced?Math.min(infoLimit(),planning?20:limit):planning?candidates.length:limit;
+  const window=candidates.slice(offset,offset+size).map(({id,offers})=>({
     ...games.get(id),knownOwned:owned.has(id),offers
   }));
-  const untitled=page.filter(g=>!g.title).slice(0,6);
+  let page=window;
+  if(advanced){
+    const filtered=await filterOffers(window,a,api);
+    page=filtered.results;
+    summary.priceMatches=candidates.length;
+    summary.inspected=window.length;
+    summary.unavailable=filtered.unavailable;
+  }
+  const next=offset+size<candidates.length?offset+size:null;
+  if(planning){
+    const maxGames=a.maxGames??5;
+    const picks=pickGames(page,{...a,maxGames});
+    page=picks.games;
+    const remainingSlots=maxGames-page.length;
+    const more=next!==null&&remainingSlots>0&&candidates[next].offers[0].amount<=picks.remaining;
+    // Do not echo defaults belonging to other tools into a follow-up request.
+    const {limit,includeOwned,...options}=a;
+    Object.assign(summary,picks,{nextRequest:more?
+      {...options,offset:next,budget:picks.remaining,maxGames:remainingSlots}:null});
+  }else{
+    summary.nextOffset=next;
+    summary.matched=advanced?(offset===0&&next===null?page.length:null):results.length;
+  }
+  const untitled=page.filter(g=>!g.title).slice(0,planning?infoLimit():6);
   let titleFailed=false;
   await batches(untitled,1,async ([g])=>{
     if(titleFailed)return;
     try{g.title=(await info(g.id)).title??null;}catch{titleFailed=true;}
   });
-  return {source:["Steam",source],country,merged:games.size,excludedOwned:games.size-ids.length,
-    unresolvedLibrary,unmapped:missing.length,unmappedSample:missing.slice(0,10),missingPrices,
-    matched:results.length,offset,nextOffset:offset+limit<results.length?offset+limit:null,games:page};
+  return {...summary,games:page};
 }

@@ -15,8 +15,8 @@ test("release version and stdio discovery agree",async()=>{
   const [init,list]=child.stdout.trim().split("\n").map(x=>JSON.parse(x).result);
   assert.equal(init.serverInfo.version,version);
   assert.deepEqual(list.tools,tools);
-  assert.equal(new Set(tools.map(t=>t.name)).size,10);
+  assert.equal(new Set(tools.map(t=>t.name)).size,14);
   assert(tools.every(t=>t.annotations.readOnlyHint&&!t.annotations.destructiveHint));
-  for(const path of ["README.md","README.zh-CN.md","src/site.mjs","CHANGELOG.md",".github/workflows/test.yml"])
+  for(const path of ["README.md","README.zh-CN.md","src/setup-view.mjs","CHANGELOG.md",".github/workflows/test.yml"])
     assert(readFileSync(path,"utf8").includes(version));
 });

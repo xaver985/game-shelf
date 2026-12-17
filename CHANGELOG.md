@@ -1,3 +1,13 @@
+# GameShelf MCP 1.2.0
+
+- Search by title across ITAD and the regional Steam store with `search_games`. Use a name or Steam IDs in `check_ownership`. Each edition has its own result.
+- Compare monthly price ranges and same-store price drop frequency with `price_history`. Currencies stay separate.
+- Filter wishlist deals by game type, review score, release year and genre. Exclude DLC, soundtracks and demos individually or request base games only.
+- Inspect Steam playtime and a configurable backlog with `library_stats`. Plan a set of unowned wishlist games in one currency with `budget_picks`.
+- Switch the managed setup page, connection checks and authorization messages between Chinese and English.
+
+Refresh your MCP client to discover all 14 read-only tools. The existing D1 database, vault key and OAuth scopes still work. Title queries go to both ITAD and the Steam store.
+
 # GameShelf MCP 1.1.1
 
 - Reject unknown deployment arguments before running Wrangler, including on the managed and button paths. Help and dry runs never apply migrations.

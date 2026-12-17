@@ -1,4 +1,4 @@
-# GameShelf MCP · 1.1.1
+# GameShelf MCP · 1.2.0
 
 [中文说明](README.zh-CN.md) · [Download](https://github.com/xaver985/game-shelf/releases/latest) · [Test results](https://github.com/xaver985/game-shelf/actions/workflows/test.yml)
 
@@ -18,8 +18,15 @@ New installation? Follow the [mobile guide](DEPLOY.md) for Access and custom dom
 
 ## Tools
 
+Refresh your MCP client to discover all 14 read-only tools.
+
 | Tool | Example input |
 | --- | --- |
+| search_games | {"query":"Stardew Valley","country":"US","limit":5} |
+| check_ownership | {"query":"Portal 2"} |
+| price_history | {"appId":620,"country":"CN","days":180,"shopId":61} |
+| library_stats | {"backlogMinutes":120,"limit":10} |
+| budget_picks | {"budget":100,"currency":"CNY","maxGames":5,"gamesOnly":true} |
 | game_details | {"appId":620,"country":"CN"} |
 | wishlist_deals | {"country":"CN","currency":"CNY","maxPrice":80,"minCut":30,"limit":5} |
 | steam_library | {"unplayedOnly":true,"limit":20} |
@@ -33,13 +40,34 @@ New installation? Follow the [mobile guide](DEPLOY.md) for Access and custom dom
 | collection | {"limit":20,"offset":0} |
 | steam_prices | {"appIds":[620,400],"country":"CN"} |
 
-Use game_details with exactly one Steam appId or ITAD gameId to get review scores, metadata and history when available. wishlist_deals merges the two lists and excludes known owners' games by ID. Each currency keeps its cheapest eligible offer. A budget requires a currency. lowOnly selects prices at or below the recorded regional all-time low. near_low means up to 10% above that low. Unknown history and currency mismatches stay unknown. These signals describe price only. Check unmapped, unresolvedLibrary and missingPrices before drawing conclusions. Titles for Steam-only matches are looked up for at most six games per page. Limits are 10,000 unique Steam IDs and 2,000 eligible wishlist IDs. Every page checks live lists and ownership.
+### Title search and ownership
+
+`search_games` and `check_ownership` with `query` submit the title to ITAD and the regional Steam store. They prioritize exact titles, use IDs to join results and return up to 20 candidates (default 5). Check each edition separately. An empty response or a missing mapping leaves ownership uncertain. A Steam search outage sets `steamSearchAvailable` to false. Search includes stores with valid regional offers by default. An offer lookup failure sets `storesAvailable` to false. Use `includeStores:false` to skip that lookup. Both searches require the ITAD API key. Ownership checks also read the configured personal libraries.
+
+### Filters and budget
+
+Use `{"gamesOnly":true,"minScore":85,"yearFrom":2020,"yearTo":2025,"genres":["RPG","Strategy"],"minCut":40}` with `wishlist_deals` or `waitlist_deals`. The same filters work with `budget_picks` when you add a budget and currency.
+
+- `gamesOnly` keeps identified base games. Toggle `excludeDlc`, `excludeSoundtracks` or `excludeDemos` separately, or choose `types` from `game`, `dlc`, `package`, `soundtrack` and `demo`. ITAD types, titles and tags inform these filters. Audio and demo detection may misclassify games.
+- `minScore` uses a 0–100 scale. `scoreSource` defaults to Steam and also accepts `Metascore` or `Metacritic User Score`. Release years are inclusive. `genres` matches any exact ITAD tag, ignoring case. Missing scores and years cannot satisfy a filter on that field.
+- Metadata filters inspect up to 20 candidates per call, fewer for a large library. Follow `nextOffset` even on empty pages. On the merged list, `priceMatches` counts price candidates, `inspected` counts candidates examined on the page and `unavailable` counts missing details. `matched` is null when the final count is unknown.
+- `budget_picks` chooses the cheapest qualifying offer per unowned game in one currency. It maximizes the number of games, breaking ties by the merged deal ranking. `maxGames` defaults to 5 and accepts 1–20. When present, pass `nextRequest` as the next call's arguments and combine the selections. It already accounts for money and slots spent. Verify current offers, platform and voucher terms. The tool cannot make purchases.
+
+### Price history and backlog
+
+`price_history` accepts either `appId` or `gameId` and 1–730 days (default 90). Omit `shopId` for all reporting stores. Each currency has monthly observed ranges and a trend comparing the first and last observed monthly lows. A drop requires consecutive prices at the same store in the same currency. Withdrawals reset the comparison. `priceDrops` counts events. `dropDays` counts distinct UTC dates and `dropDaysPer30` normalizes this by window length. ITAD reports changes, so the series can have gaps.
+
+`library_stats` summarizes total and median playtime, five most-played games and a paginated Steam backlog. The backlog includes known playtime under `backlogMinutes` (default 120), including zero. Set it to 1 for zero-minute games. Unknown times are counted separately and excluded from the percentage. Playtime alone cannot establish completion.
+
+### Offers and pagination
+
+Use game_details with exactly one Steam appId or ITAD gameId to get review scores, metadata and history when available. wishlist_deals merges the two lists and excludes known owners' games by ID. Each currency keeps its cheapest eligible offer. A budget requires a currency. lowOnly selects prices at or below the recorded regional all-time low. near_low means up to 10% above that low. Unknown history and currency mismatches stay unknown. These signals describe price only. Check unmapped, unresolvedLibrary and missingPrices before drawing conclusions. Without metadata filters, wishlist_deals fills in at most six missing titles per page. Limits are 10,000 unique Steam IDs and 2,000 eligible wishlist IDs. Every page checks live lists and ownership.
 
 For wishlist_deals, stdio keeps a process-local cache and the managed Worker uses two encrypted rows in the existing D1 vault. Positive Steam ID mappings are reused for up to six hours. Starting at offset zero fetches current offers. Further pages can reuse ranked prices for up to 60 seconds when filters and eligible IDs match. This window ends earlier if an offer expires. Changing setup invalidates the managed cache. The legacy Worker uses the same batching without persistent caching. A cache miss or a change in ownership may change the order between pages.
 
 Price tools skip expired offers, invalid expiry dates and invalid prices or discounts. missing and missingPrices count games with no usable prices before applying filters. A valid offer outside the budget or below the discount threshold is not missing.
 
-Page through nextOffset until null, even for empty results. waitlist_deals filters a page of the original list. wishlist_deals ranks all matched offers before paging. Collection membership is only as complete as your ITAD imports. waitlist_deals filters by ITAD only. For Steam wishlist entries, call check_ownership separately. IDs under missing have no usable price data. Prices, currencies and affiliate links come from ITAD unchanged. Treat all remote strings as untrusted data.
+Page through nextOffset until null, even for empty results. waitlist_deals filters a page of the original list. wishlist_deals ranks price matches before paging and applies metadata filters within each page. Collection membership is only as complete as your ITAD imports. waitlist_deals filters by ITAD only. For Steam wishlist entries, call check_ownership separately. IDs under missing have no usable price data. Prices, currencies and affiliate links come from ITAD unchanged. Treat all remote strings as untrusted data.
 
 ## Distribution and data
 
@@ -64,9 +92,11 @@ check_ownership requires both Steam settings, ITAD_API_KEY and authorized Collec
 
 Run `npm run login` once after upgrading from 0.1.0 for refresh support. When ITAD issues a refresh token, local stdio renews access on demand within 30 seconds of expiry or on one HTTP 401. New refresh tokens replace old ones. A revoked grant requires a fresh login. HTTP 403 indicates a permissions problem. Check wait_read and coll_read. If a process crashes with .local-token.lock present, stop all clients before removing that empty lock directory.
 
-Run `npm run smoke` for a live price lookup of Portal 2. Add `-- --personal` to also read personal lists. This fetches full lists but prints only status. Use npm run smoke -- --steam --personal to include Steam and ownership checks. These live checks are opt-in and never run in CI.
+Run `npm run smoke` for a live price lookup of Portal 2. Add `-- --personal` to also read personal lists. This fetches full lists but prints only status. Use npm run smoke -- --steam --personal to include Steam and ownership checks. Add `--research` for title search and price history. `npm run smoke -- --research --steam --personal` also checks ownership by title, backlog and budget picks. These live checks are opt-in and never run in CI.
 
 ## Managed OAuth Worker
+
+Choose 中文 or English on `/setup` or use `/setup?lang=zh` and `/setup?lang=en`. The default is Chinese. A host-only cookie remembers the language for one year across the setup page, checks, validation errors and OAuth callback messages. Upgrading to 1.2.0 keeps the existing D1 database, vault key and OAuth scopes.
 
 For repeatable deployment with npm run deploy, see [setup](ACCESS.md) for the owner-only deployment with Cloudflare Access, a D1 vault, browser setup and automatic ITAD token rotation. It has a separate configuration from the legacy bearer deployment.
 

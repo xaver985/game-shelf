@@ -12,7 +12,7 @@ function fixture({size=2,count=2,cache=dealCache()}={}) {
   const env = {STEAM_ID64:"76561190000000000", STEAM_API_KEY:"fixture",
     ITAD_ACCESS_TOKEN:"fixture",ITAD_API_KEY:"fixture",dealCache:cache};
   const data = {library:apps(size-count,count+1),wishes:apps(count),wait:[],collection:[],
-    mapping:key=>id(key.slice(4)).toUpperCase(), prices:ids=>ids.map(id=>({id,deals:[offer]}))};
+    info:key=>({title:"Title"}),mapping:key=>id(key.slice(4)).toUpperCase(), prices:ids=>ids.map(id=>({id,deals:[offer]}))};
   const calls = [];
   let active=0, peak=0;
   async function send(url,init) {
@@ -29,7 +29,10 @@ function fixture({size=2,count=2,cache=dealCache()}={}) {
     }
     if(path.includes("/lookup/"))return Response.json(Object.fromEntries(keys.map(k=>[k,data.mapping(k)])));
     if(path.includes("/prices/"))return Response.json(data.prices(keys));
-    if(path.includes("/info/"))return Response.json({title:"Title"});
+    if(path.includes("/info/")){
+      const item=data.info(new URL(url).searchParams.get("id"));
+      return item===null?new Response(null,{status:404}):Response.json(item);
+    }
     if(path.includes("/waitlist/"))return Response.json(data.wait);
     if(path.includes("/collection/"))return data.collection===null?
       new Response(null,{status:403}):Response.json(data.collection);
@@ -157,4 +160,96 @@ test("a broken optional cache falls back to live checks and never hides missing 
   const result=await page({offset:1});
   assert.equal(result.unmapped,1);
   assert.equal(result.matched,1);
+});
+
+test("both lists filter games, DLC, soundtracks and demos using type, title and tags",async()=>{
+  const {data,call}=fixture({count:0,size:0});
+  const titles=["Game","Game DLC","游戏原声带","Game Demo","Bonus","Season pass","Game (Demo)","Base"];
+  data.wait=titles.map((title,i)=>({id:id(i+1),title}));
+  data.info=key=>{
+    const i=Number(key.slice(-2))-1;
+    return {title:titles[i],type:i===5?"dlc":"game",tags:i===4?["Soundtrack"]:["Strategy"]};
+  };
+  for(const name of ["wishlist_deals","waitlist_deals"]){
+    const result=await call(name,{excludeDlc:true,excludeSoundtracks:true,excludeDemos:true});
+    assert.deepEqual((result.games??result.results).map(g=>g.title),["Game","Base"]);
+    const dlc=await call(name,{types:["dlc"]});
+    assert.deepEqual((dlc.games??dlc.results).map(g=>g.title),["Game DLC","Season pass"]);
+  }
+});
+
+test("combined metadata filters use the selected review source and inclusive years, with explicit missing info",async()=>{
+  const {data,page}=fixture({count:5,size:5});
+  data.info=key=>{
+    const i=Number(key.slice(-1));
+    return i===5?null:{title:"Title "+i,type:"game",releaseDate:i===2?"2020-02-01":"2021-01-01",
+      tags:i===3?["Simulation"]:["RPG"],reviews:[{source:"Steam",score:75},{source:"Metascore",score:i===4?null:90}]};
+  };
+  const filters={minScore:90,yearFrom:2021,yearTo:2021,genres:["rpg","strategy"],gamesOnly:true};
+  assert.equal((await page(filters)).matched,0);
+  const r=await page({...filters,scoreSource:"Metascore"});
+  assert.equal(r.unavailable,1);
+  assert.equal(r.matched,1);
+  assert.equal(r.games[0].id,id(1));
+  assert.equal(r.games[0].score,90);
+  assert.equal(r.games[0].releaseYear,2021);
+});
+
+test("metadata pagination advances even when a filtered page is empty and respects the Worker budget",async()=>{
+  const {page,data,calls}=fixture({size:10000,count:2000});
+  data.info=key=>({title:"Title",type:key===id(10)?"game":"dlc"});
+  const first=await page({limit:50,gamesOnly:true});
+  assert.equal(first.games.length,0);
+  assert.equal(first.matched,null);
+  assert.equal(first.nextOffset,9);
+  assert.equal(calls.length,43);
+  const second=await page({limit:50,gamesOnly:true,offset:first.nextOffset});
+  assert.deepEqual(second.games.map(g=>g.id),[id(10)]);
+  assert.equal(second.nextOffset,29);
+});
+
+test("budget picks maximize count using exact currency units, omit known purchases and keep affiliate URLs",async()=>{
+  const {data,call}=fixture({size:6,count:6});
+  data.collection=[{id:id(1)}];
+  data.prices=keys=>keys.map(key=>{
+    const i=Number(key.slice(-1));
+    return {id:key,deals:[
+      {...offer,price:{currency:"USD",amount:0.01}},
+      {...offer,price:{currency:"CNY",amount:[0,0,0.3,0.2,0.1,0,0.08][i]},expiry:i===6?"2000-01-01":null}
+    ]};
+  });
+  const plan=await call("budget_picks",{budget:0.30,currency:"CNY"});
+  assert.deepEqual(plan.games.map(g=>g.id),[id(5),id(4),id(3)]);
+  assert.equal(plan.games[2].offers[0].url,offer.url);
+  assert.equal(plan.total,0.30);
+  assert.equal(plan.remaining,0);
+  assert.equal(plan.excludedOwned,1);
+  assert.equal(plan.nextRequest,null);
+  assert.equal((await call("budget_picks",{budget:0,currency:"CNY"})).games.length,1);
+  assert.equal((await call("budget_picks",{budget:100,currency:"CNY",maxGames:1})).games.length,1);
+  assert.equal((await call("budget_picks",{budget:100,currency:"EUR"})).games.length,0);
+});
+
+test("budget continuation carries only the unspent amount and available slots",async()=>{
+  const {data,call}=fixture({size:24,count:24});
+  data.info=key=>({title:"Title",type:key===id(1)||key===id(22)?"game":"dlc"});
+  const first=await call("budget_picks",{currency:"CNY",budget:25,maxGames:3,gamesOnly:true});
+  assert.deepEqual(first.games.map(g=>g.id),[id(1)]);
+  assert.equal(first.nextRequest.budget,15);
+  assert.equal(first.nextRequest.maxGames,2);
+  const second=await call("budget_picks",first.nextRequest);
+  assert.deepEqual(second.games.map(g=>g.id),[id(22)]);
+  assert.equal(second.remaining,5);
+  assert.equal(second.nextRequest,null);
+});
+
+test("title filters keep games named DLC Quest or Demo Quest and recognize edition labels",async()=>{
+  const titles=["DLC Quest","Demo Quest","Game - DLC 1","Game [OST]","Game: Demo Version","标题 试玩版","Game (Soundtrack)"];
+  const {data,page}=fixture({size:titles.length,count:titles.length});
+  data.info=key=>({title:titles[Number(key.slice(-2))-1],type:"game"});
+  const base=await page({gamesOnly:true});
+  assert.deepEqual(base.games.map(g=>g.title),titles.slice(0,2));
+  const individual=await page({excludeDlc:true});
+  assert.deepEqual(individual.games.map(g=>g.title),titles.filter((_,i)=>i!==2));
+  assert.deepEqual((await page({types:["demo"]})).games.map(g=>g.title),titles.slice(4,6));
 });

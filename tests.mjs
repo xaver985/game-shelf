@@ -28,7 +28,7 @@ async function tests(){
  expect((await invoke("collection")).games.length===1,"collection");
  const prices=await invoke("steam_prices",{appIds:[10,10,11],country:"cn"});
  expect(prices.results.length===2&&prices.results[1].prices===null,"missing Steam ID");
- expect((await rpc(q("tools/list"),env,fake)).result.tools.length===10,"discover");
+ expect((await rpc(q("tools/list"),env,fake)).result.tools.length===14,"discover");
  expect((await rpc(q("initialize"),env,fake)).result.serverInfo.name==="gameshelf-mcp","init");
  expect(await rpc({jsonrpc:"2.0",method:"notifications/initialized"},env,fake)===null,"notification");
  for(const args of [{limit:0},{minCut:101},{country:"US&x"},{offset:-1},{token:"a"}]){

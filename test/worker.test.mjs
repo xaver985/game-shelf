@@ -102,7 +102,7 @@ test("Access runtime context serves setup, matching only this host and audience"
   assert.equal((await worker.fetch(new Request("https://other.example/setup"),env,ctx)).status,401);
   const rpc=await worker.fetch(new Request(origin+"/mcp",{method:"POST",headers:{"Content-Type":"application/json"},
     body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/list"})}),env,ctx);
-  assert.equal((await rpc.json()).result.tools.length,10);
+  assert.equal((await rpc.json()).result.tools.length,14);
 });
 test("client headers cannot manufacture an Access identity",async()=>{
   const env=config();
@@ -300,5 +300,34 @@ test("managed MCP pages reuse encrypted prices and mappings until configuration 
   assert.equal(save.status,303);
   await page(1);
   assert.deepEqual([checks,lookups,prices],[3,2,2]);
+  env.db.close();
+});
+
+test("setup language switch persists through checks and OAuth without leaking form values",async()=>{
+  const env=config();
+  const store=await vault(env);
+  await store.put("config",{ITAD_CLIENT_ID:"fictional",STEAM_API_KEY:"private-key"});
+  const first=await site(new Request(origin+"/setup?lang=en"),env);
+  const html=await first.text();
+  assert.match(html,/<html lang="en">/);
+  assert.match(html,/Save settings/);
+  assert.match(html,/href="\/setup\?lang=zh"/);
+  assert(!html.includes("private-key"));
+  assert(!html.includes("fictional"));
+  assert.equal(first.headers.get("Content-Language"),"en");
+  const cookies=first.headers.getSetCookie();
+  assert.equal(cookies.length,2);
+  const lang=cookies.find(c=>c.startsWith("__Host-gs-lang="));
+  assert.match(lang,/Secure; HttpOnly; SameSite=Lax/);
+  const headers={Cookie:lang.split(";")[0],Origin:origin};
+  const check=await site(new Request(origin+"/check",{headers,method:"POST"}),env);
+  assert.match(await check.text(),/Not configured/);
+  const callback=await site(new Request(origin+"/itad/callback?error=cancelled",{headers}),env);
+  assert.match(await callback.text(),/ITAD declined access/);
+  const zh=await site(new Request(origin+"/setup?lang=zh",{headers}),env);
+  assert.match(await zh.text(),/保存配置/);
+  const invalid=await site(new Request(origin+"/setup?lang=%3Cscript%3E"),env);
+  assert.equal(invalid.headers.getSetCookie().length,1);
+  assert(!((await invalid.text()).includes("<script>")));
   env.db.close();
 });

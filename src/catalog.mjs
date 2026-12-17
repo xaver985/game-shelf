@@ -1,0 +1,107 @@
+// Compare names only for ranking. Cross-store joins and ownership use IDs.
+const normalized = s => s.normalize("NFKC").toLowerCase().trim().replace(/\s+/g," ");
+const appId = n => Number.isSafeInteger(n) && n > 0;
+const object = x => x && typeof x === "object" && !Array.isArray(x);
+const requireData = ok => { if (!ok) throw Error("Invalid catalog response"); };
+
+async function steamSearch(query,country,send) {
+  const params = new URLSearchParams({term:query,cc:country,l:country==="CN"?"schinese":"english"});
+  try {
+    const response = await send("https://store.steampowered.com/api/storesearch/?"+params,{
+      method:"GET",redirect:"manual",signal:AbortSignal.timeout(6000)
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      return null;
+    }
+    const {items} = await response.json();
+    if (!Array.isArray(items)) return null;
+    return items.filter(x=>appId(x?.id) && typeof x.name==="string" &&
+      ["app","game","dlc","demo","music"].includes(x.type)).slice(0,20);
+  } catch {
+    return null; // The regional Steam store is supplemental to the ITAD catalog.
+  }
+}
+
+export async function searchCatalog(query,limit,country,{api,send,uuid}) {
+  const params = new URLSearchParams({title:query,results:String(limit)});
+  const [catalog,steam] = await Promise.all([
+    api("/games/search/v1?"+params,undefined,true),steamSearch(query,country,send)
+  ]);
+  requireData(Array.isArray(catalog));
+  const byId = new Map(), rank = new Map();
+  for (const [i,g] of catalog.slice(0,limit).entries()) {
+    requireData(uuid(g?.id) && typeof g.title==="string");
+    const id = g.id.toLowerCase();
+    if(byId.has(id)) continue;
+    const hit={id,title:g.title,type:g.type??null,appIds:[],sources:["ITAD"]};
+    byId.set(id,hit);
+    rank.set(hit,i);
+  }
+
+  // A localized Steam hit may be absent from ITAD's title results. Include
+  // its mapped game in the reverse lookup to check every linked Steam app.
+  const keys = [...new Set((steam??[]).map(g=>"app/"+g.id))];
+  const forward = keys.length ? await api("/lookup/id/shop/61/v1",keys) : {};
+  requireData(object(forward));
+  const linked = new Map();
+  for(const [i,item] of (steam??[]).entries()){
+    const value=forward["app/"+item.id];
+    if(!uuid(value))continue;
+    const id=value.toLowerCase();
+    linked.set(item.id,id);
+    if(!byId.has(id)){
+      const hit={id,title:item.name,type:item.type==="app"?null:item.type,appIds:[],sources:[]};
+      byId.set(id,hit);
+      rank.set(hit,i);
+    }
+  }
+  const reverse = byId.size ? await api("/lookup/shop/61/id/v1",[...byId.keys()]) : {};
+  requireData(object(reverse));
+  // Ignore Steam packages and bundle IDs, which can overlap the app ID range.
+  const byApp = new Map();
+  for (const [id,products] of Object.entries(reverse)) {
+    const candidate = byId.get(id.toLowerCase());
+    if (!candidate || products==null) continue;
+    requireData(Array.isArray(products));
+    for (const product of products) {
+      const n = typeof product==="string" && /^app\/[1-9]\d*$/.test(product) ? Number(product.slice(4)) : null;
+      if (!appId(n) || candidate.appIds.includes(n) || (linked.has(n)&&linked.get(n)!==candidate.id)) continue;
+      candidate.appIds.push(n);
+      byApp.set(n,candidate);
+    }
+  }
+  const exact = normalized(query);
+  for (const [i,item] of (steam??[]).entries()) {
+    const id = linked.get(item.id)??null;
+    const key = id??("steam/"+item.id);
+    const g = byId.get(key) ?? byApp.get(item.id) ??
+      {id,title:item.name,type:item.type==="app"?null:item.type,appIds:[],sources:[]};
+    if (!g.appIds.includes(item.id)) g.appIds.push(item.id);
+    if (!g.sources.includes("Steam")) g.sources.push("Steam");
+    if (g.title!==item.name && (!g.steamTitle || normalized(item.name)===exact)) g.steamTitle=item.name;
+    rank.set(g,Math.min(i,rank.get(g)??i));
+    if (!byApp.has(item.id)) byId.set(key,g);
+    byApp.set(item.id,g);
+  }
+  const results = [...byId.values()];
+  for(const g of results) g.exactTitle=normalized(g.title)===exact || (g.steamTitle!=null && normalized(g.steamTitle)===exact);
+  // Interleave by provider position, so a full ITAD page cannot hide localized hits.
+  results.sort((a,b)=>Number(b.exactTitle)-Number(a.exactTitle)||rank.get(a)-rank.get(b));
+  return {query,country,steamSearchAvailable:steam!==null,results:results.slice(0,limit)};
+}
+
+export async function ownershipResults(candidates,{api,library,gameId}) {
+  const [rows,collection] = await Promise.all([library(),api("/collection/games/v1")]);
+  requireData(Array.isArray(collection));
+  const owned = new Set(rows.map(g=>g.appId));
+  const saved = new Set(collection.map(gameId));
+  return candidates.map(g=>{
+    const ids = g.appIds??[g.appId];
+    const inSteam = ids.length ? ids.some(n=>owned.has(n)) : null;
+    const inCollection = g.id ? saved.has(g.id) : null;
+    const status = inSteam ? "steam_library" : inCollection ? "itad_collection" :
+      inSteam===null || inCollection===null ? "unmapped" : "not_listed";
+    return {...g,inSteam,inCollection,status};
+  });
+}

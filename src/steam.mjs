@@ -47,3 +47,21 @@ export function steamPage(rows,kind,{offset=0,limit=20,unplayedOnly=false}){
     games:sorted.slice(offset,offset+limit)
   };
 }
+
+// Unreported playtime is unknown, even when the game is in the library.
+export function libraryStats(rows,{offset=0,limit=20,backlogMinutes=120}){
+  const known=rows.filter(g=>g.minutes!==null);
+  const zero=known.filter(g=>g.minutes===0).length;
+  const ordered=known.slice().sort((a,b)=>a.minutes-b.minutes||a.appId-b.appId);
+  const backlog=ordered.filter(g=>g.minutes<backlogMinutes);
+  const recordedMinutes=known.reduce((n,g)=>n+g.minutes,0);
+  const middle=Math.floor(ordered.length/2);
+  const medianMinutes=known.length?(ordered[middle].minutes+ordered[known.length-1-middle].minutes)/2:null;
+  return {source:"Steam",total:rows.length,unknownMinutes:rows.length-known.length,zeroMinutes:zero,
+    played:known.length-zero,recordedMinutes,medianMinutes,backlogMinutes,
+    backlogCount:backlog.length,lightlyPlayed:backlog.length-zero,
+    backlogPercentOfKnown:known.length?Math.round(backlog.length*1000/known.length)/10:null,
+    mostPlayed:ordered.slice(-5).reverse().filter(g=>g.minutes>0),
+    offset,nextOffset:offset+limit<backlog.length?offset+limit:null,
+    backlog:backlog.slice(offset,offset+limit)};
+}
