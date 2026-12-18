@@ -1,3 +1,5 @@
+import {normalize,InvalidGameInfo,ProviderError} from "./values.mjs";
+
 const toggle = {type:"boolean"};
 const year = {type:"integer",minimum:1900,maximum:2200};
 const kinds = ["game","dlc","package","soundtrack","demo"];
@@ -11,7 +13,6 @@ export const filterSchema = {
   genres:{type:"array",minItems:1,maxItems:10,items:{type:"string",minLength:1,maxLength:64},
     description:"Match any ITAD genre tag, e.g. RPG, Strategy or Action (exact, case-insensitive)."}
 };
-const normalize = s=>s.trim().normalize("NFKC").toLowerCase();
 const list = (a,n,test)=>Array.isArray(a)&&a.length>=1&&a.length<=n&&a.every(test);
 export function validateFilters(a) {
   const require = ok=>{if(!ok)throw Error("Invalid arguments");};
@@ -72,7 +73,7 @@ export async function filterOffers(candidates,a,info) {
       try {
         g=await info(item.id);
       } catch(e) {
-        if(e.message!=="ITAD HTTP 404")throw e;
+        if(!(e instanceof InvalidGameInfo||e instanceof ProviderError&&e.status===404))throw e;
       }
       if(!g||typeof g.title!=="string"||!g.title.trim()){
         unavailable++;

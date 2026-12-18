@@ -1,3 +1,12 @@
+# GameShelf MCP 1.3.1
+
+- Budget plans check that the ranked offers still match between pages. Use `nextRequest` unchanged. If `restartRequired` is true, discard earlier picks and start again with the original budget. Combined wishlists can also pass `snapshotId` with `nextOffset`.
+- Recheck expiry after slow lookups, break price ties consistently and count only individually affordable games in budget results.
+- Keep usable giveaways, store lows, subscriptions and game details when individual records are malformed. Preserve known Steam playtime and copy counts, and flag incomplete data and invalid cross-store IDs.
+- Reuse equivalent seller and DRM filters, shorten optional lookups and avoid unnecessary requests during setup checks.
+
+Refresh the tool list after upgrading. All 15 tools remain read-only. Existing D1 data, vault keys and OAuth permissions carry over. No new dependencies are required.
+
 # GameShelf MCP 1.3.0
 
 - Find current giveaways with `giveaways`. Check the original link for eligibility, regional restrictions and the deadline.

@@ -1,7 +1,8 @@
 import {setupView,fields} from "./setup-view.mjs";
 import {dealCache} from "./deal-cache.mjs";
 import {boundedText} from "./body.mjs";
-import {run} from "./core.mjs";
+import {run,itadClient} from "./core.mjs";
+import {steam} from "./steam.mjs";
 import {exchange,tokenProvider,ExchangeError} from "./oauth.mjs";
 import {vault} from "./vault.mjs";
 const random=()=>crypto.randomUUID().replaceAll("-","")+crypto.randomUUID().replaceAll("-","");
@@ -11,7 +12,7 @@ const headers={"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-sto
 const redirect=url=>new Response(null,{status:303,headers:{...headers,Location:url}});
 export async function site(req,env,mcp){
   const url=new URL(req.url),path=url.pathname,origin=env.PUBLIC_ORIGIN;
-  const {t,back,page,setup}=setupView(req,url,headers);
+  const {t,back,page,setup}=path==="/mcp"?{}:setupView(req,url,headers);
   const redirect_uri=origin+"/itad/callback";
   // Only reachable after the Worker's Access verification.
   const setupRequest=req.method==="GET"&&(path==="/"||path==="/setup");
@@ -91,28 +92,30 @@ export async function site(req,env,mcp){
   }
   if(path==="/check"){
     const local={...config,getAccess:tokenProvider(config,store)};
+    const api=itadClient(local);
+    const oauth=["ITAD_CLIENT_ID","ITAD_CLIENT_SECRET"];
+    // A connection check needs only the list endpoint, no pricing or recent playtime.
     const checks=[
-      [t.library,"steam_library",["STEAM_ID64","STEAM_API_KEY"]],
-      [t.wishlist,"steam_wishlist",["STEAM_ID64"]],
-      [t.prices,"steam_prices",["ITAD_API_KEY"]],
-      [t.giveaways,"giveaways",["ITAD_API_KEY"]],
-      [t.collection,"collection",["ITAD_CLIENT_ID","ITAD_CLIENT_SECRET"]],
-      [t.waitlist,"waitlist_deals",["ITAD_CLIENT_ID","ITAD_CLIENT_SECRET","ITAD_API_KEY"]]
+      [t.library,["STEAM_ID64","STEAM_API_KEY"],()=>steam("library",local,fetch,{idsOnly:true})],
+      [t.wishlist,["STEAM_ID64"],()=>steam("wishlist",local,fetch,{idsOnly:true})],
+      [t.prices,["ITAD_API_KEY"],async()=>(await run("steam_prices",{appIds:[620]},local)).results[0]?.prices?.deals??[]],
+      [t.giveaways,["ITAD_API_KEY"],async()=>(await run("giveaways",{limit:1},local)).results],
+      [t.collection,oauth,()=>api("/collection/games/v1")],
+      [t.waitlist,oauth,()=>api("/waitlist/games/v1")]
     ];
-    const rows=[];
-    for(const [label,name,keys] of checks){
+    const rows=await Promise.all(checks.map(async([label,keys,load])=>{
       let status=t.missing;
       if(keys.every(k=>config[k])){
         try {
-          const output=await run(name,name==="steam_prices"?{appIds:[620]}:{limit:1},local);
-          status=name==="steam_prices"&&!output.results[0]?.prices?.deals?.length?t.noOffers:t.success;
+          const samples=await load();
+          status=!Array.isArray(samples)?t.checkFailed:samples.length?t.success:label===t.prices?t.noOffers:t.noSample;
         }catch(e){
           status=e.message.includes("npm run login")?t.reconnect:
-            name.startsWith("steam_")&&name!=="steam_prices"?t.visibility:t.checkFailed;
+            keys.includes("STEAM_ID64")?t.visibility:t.checkFailed;
         }
       }
-      rows.push("<section>"+label+"<br>"+status+"</section>");
-    }
+      return "<section>"+label+"<br>"+status+"</section>";
+    }));
     return page(rows.join("")+back);
   }
   if(path==="/save"){

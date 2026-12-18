@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import {run} from "../src/core.mjs";
 const id="00000000-0000-0000-0000-00000000000a";
 const groups=[{id:4,title:"Other"},{id:0,title:"Default"}];
-const games=[{id:"untracked",group:4},{id,title:"Example",group:0}];
+const games=[{id:"00000000-0000-4000-8000-00000000000b",group:4},{id,title:"Example",group:0}];
 const rows=[{id:1,game:{id},shop:{id:61},redeemed:false,price:{amount:4,currency:"CNY"},note:"private",tags:["private"]},
-  {id:2,game:{id},shop:{id:35},redeemed:true},{id:3,game:{id:"other"},shop:null,redeemed:false}];
+  {id:2,game:{id},shop:{id:35},redeemed:true},{id:3,game:{id:"00000000-0000-4000-8000-00000000000c"},shop:null,redeemed:false}];
 const api=async(url,options)=>{
   assert.equal(options.method,"GET");
   assert.equal(options.headers.Authorization,"Bearer fixture");

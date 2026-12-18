@@ -136,3 +136,60 @@ test("unsupported filters and invalid budgets fail before sending credentials",a
   ])await assert.rejects(run(name,args,env,()=>requests++),/Invalid arguments/);
   assert.equal(requests,0);
 });
+
+test("invalid activities are counted separately, preserving good links and the raw cursor",async t=>{
+  t.mock.timers.enable({apis:["Date"],now});
+  const broken={...giveaway,games:[{...giveaway.games[0],keys:null}]};
+  const rows=[broken,giveaway,null,{...giveaway,isMature:true}];
+  const r=await run("giveaways",{limit:4},env,()=>Response.json(rows));
+  assert.deepEqual([r.results.map(x=>x.url),r.invalidCount,r.nextOffset],[[giveaway.url],2,4]);
+});
+
+test("optional batch records fail independently and signal partial data",async t=>{
+  t.mock.timers.enable({apis:["Date"],now});
+  const {data,call}=catalog();
+  const lows=data["/games/storelow/v2"],bad={...lows[0].lows[0],timestamp:"2031-02-30T00:00:00Z"};
+  lows.push({id:second,lows:[bad]});
+  const r=await call("steam_prices",{appIds:[1,2],includeStoreLows:true});
+  assert.equal(r.results[0].storeLows.length,2);
+  assert.equal(r.results[0].storeLowsIncomplete,undefined);
+  assert.equal(r.results[1].storeLows,null);
+  lows[0].lows.push(bad);
+  lows.pop();
+  data["/games/subs/v1"][0].subs.push({id:9,name:"Unknown",leaving:"2031-01-02T00:00:00"});
+  const partial=await call("game_details",{gameId:id});
+  assert.deepEqual([partial.storeLows.length,partial.storeLowsIncomplete,partial.subscriptions.length,
+    partial.subscriptionsIncomplete],[2,true,2,true]);
+  data["/games/subs/v1"]={};
+  assert.equal((await call("game_details",{gameId:id})).subscriptions,null);
+});
+
+test("offset and leap day deadlines are valid, impossible dates and local timestamps are excluded",async t=>{
+  t.mock.timers.enable({apis:["Date"],now});
+  const {data,call}=catalog();
+  const row=data["/games/prices/v3"][0];
+  const times=["2031-01-01T01:00:00+01:00","2031-02-29T00:00:00Z","2032-02-30T00:00:00Z",
+    "2032-02-29T00:00:00","2032-01-01T24:00:00Z","2032-02-29T00:00:00.100Z","2031-01-01T02:00:00+01:00"];
+  row.deals=times.map(expiry=>({...row.deals[0],expiry}));
+  const active=async args=>(await call("steam_prices",{appIds:[1],...args})).results[0].prices.deals.map(d=>d.expiry);
+  assert.deepEqual(await active(),times.slice(-2));
+  assert.deepEqual(await active({expiresWithinHours:1}),times.slice(-1));
+});
+
+test("an earlier market loses expired offers while waiting for a later market",async t=>{
+  t.mock.timers.enable({apis:["Date"],now});
+  const r=await run("steam_prices",{appIds:[1],countries:["CN","US"]},env,url=>{
+    if(url.includes("lookup"))return Response.json({"app/1":id});
+    if(url.includes("country=US"))t.mock.timers.tick(3600000);
+    return Response.json([{id,deals:[{price:{currency:"USD",amount:5},cut:10,expiry:at(1)}]}]);
+  });
+  assert(r.markets.every(m=>m.results[0].prices.deals.length===0));
+});
+
+test("overlapping stdio metadata reads keep both cache additions",async()=>{
+  const cache=dealCache(),load=async()=>({title:"Game"});
+  const a=gameInfo(load,cache),b=gameInfo(load,cache);
+  await Promise.all([a.get(id),b.get(second)]);
+  await Promise.all([a.flush(),b.flush()]);
+  assert.deepEqual(new Set((await cache.read("info")).value.map(([key])=>key)),new Set([id,second]));
+});

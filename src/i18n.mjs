@@ -116,6 +116,8 @@ export const messages={
     en:"Not configured"},
   noOffers:{zh:"已连接，未返回报价",
     en:"Connected, no offers found"},
+  noSample:{zh:"已连接，暂无可供验证的记录",
+    en:"Connected, no sample available"},
   success:{zh:"已连接",
     en:"Connected"},
   reconnect:{zh:"请重新连接 ITAD",
@@ -133,6 +135,6 @@ export const messages={
   notFound:{zh:"页面不存在。",
     en:"Page not found."}
 };
-export function translate(locale){
-  return Object.fromEntries(Object.entries(messages).map(([key,pair])=>[key,pair[locale]]));
-}
+const dictionary=locale=>Object.freeze(Object.fromEntries(Object.entries(messages).map(([key,pair])=>[key,pair[locale]])));
+const translations={zh:dictionary("zh"),en:dictionary("en")};
+export const translate=locale=>translations[locale];

@@ -355,3 +355,26 @@ test("managed giveaways require Access and use the configured catalog key withou
   assert.equal(calls,1);
   env.db.close();
 });
+
+test("connection checks skip playtime and duplicate list requests, and identify empty samples",async t=>{
+  const env=config(),store=await vault(env);
+  await store.put("config",{STEAM_ID64:"76561190000000000",STEAM_API_KEY:"fake",ITAD_API_KEY:"fake",
+    ITAD_CLIENT_ID:"fixture",ITAD_CLIENT_SECRET:"fake"});
+  await store.write({access:"token"});
+  const paths=[];
+  t.mock.method(globalThis,"fetch",async raw=>{
+    const path=new URL(raw).pathname;
+    paths.push(path);
+    if(path.includes("GetOwnedGames"))return Response.json({response:{games:[{appid:10}]}});
+    if(path.includes("GetWishlist"))return Response.json({response:{items:[]}});
+    if(path.includes("lookup"))return Response.json({"app/620":"00000000-0000-4000-8000-000000000001"});
+    if(path.includes("waitlist"))return Response.json([{id:"00000000-0000-4000-8000-000000000002"}]);
+    return Response.json([]);
+  });
+  const html=await (await site(new Request(origin+"/check?lang=en",{method:"POST",headers:{Origin:origin}}),env)).text();
+  assert.equal(paths.length,7);
+  assert.equal(new Set(paths).size,7);
+  assert.equal(html.split("Connected, no sample available").length-1,3);
+  assert(html.includes("Connected, no offers found"));
+  assert(!html.includes("fake"));
+});

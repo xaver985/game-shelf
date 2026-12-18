@@ -1,10 +1,14 @@
+import {InvalidGameInfo} from "./values.mjs";
+
 // Three bounded entries per installation. Stdio keeps them in process, managed
 // Workers use the same encrypted vault as the configuration.
 export function dealCache(store, revision = "") {
   const memory = store ? null : new Map();
+  const invalid=new Set();
   return {
     async read(slot) {
       const key = "deals:v1:" + slot;
+      if(invalid.has(key))return null;
       try {
         const entry = store ? await store.get(key) : memory.get(key);
         if (entry?.revision === revision && entry.expires > Date.now()) return entry;
@@ -15,14 +19,27 @@ export function dealCache(store, revision = "") {
     },
     async write(slot, value, expires) {
       const key = "deals:v1:" + slot;
+      if(memory&&slot==="info"){
+        // Merge overlapping stdio calls without an extra database read.
+        const latest=memory.get(key)?.value??[];
+        const entries=new Map(latest);
+        for(const [id,row] of value)if(!(entries.get(id)?.expires>row.expires))entries.set(id,row);
+        value=[...entries].sort((a,b)=>a[1].expires-b[1].expires).slice(-128);
+        expires=value.at(-1)[1].expires;
+      }
       const entry = {revision, expires, value};
       try {
         // Leave space for the IV, GCM tag and base64 within D1's 2 MB row limit.
-        if (new TextEncoder().encode(JSON.stringify(entry)).length > 1_250_000) return;
+        if (new TextEncoder().encode(JSON.stringify(entry)).length > 1_250_000) throw Error("Cache entry too large");
         if (store) await store.put(key, entry, expires);
         else memory.set(key, entry);
+        invalid.delete(key);
       } catch {
-        // Optional cache writes cannot invalidate a complete live response.
+        // A failed refresh must not revive the preceding price order.
+        if(slot==="prices"){
+          invalid.add(key);
+          try{await store?.remove?.(key);}catch{} // Continuations also verify the snapshot.
+        }
       }
     }
   };
@@ -43,8 +60,8 @@ export function gameInfo(api,cache){
     const cached=records.get(id);
     if(cached)return cached.data;
     const g=await api("/games/info/v2?id="+encodeURIComponent(id),undefined,true);
-    if(typeof g?.title!=="string"||!g.title.trim()||(g.id!=null&&g.id.toLowerCase()!==id))
-      throw Error("Invalid game information");
+    if(typeof g?.title!=="string"||!g.title.trim()||(g.id!=null&&(typeof g.id!=="string"||g.id.toLowerCase()!==id)))
+      throw new InvalidGameInfo();
     const names=xs=>Array.isArray(xs)?xs.map(x=>x?.name??x).filter(x=>typeof x==="string").slice(0,8):[];
     const data={title:g.title,type:typeof g.type==="string"?g.type:null,
       releaseDate:typeof g.releaseDate==="string"?g.releaseDate:null,

@@ -1,3 +1,5 @@
+import {signalRank} from "./values.mjs";
+
 // Only the cheapest qualifying offer in the selected currency enters each plan.
 export const strategies={
   count:"Cheapest first to maximize count.",
@@ -24,25 +26,28 @@ export function budgetWindow(rows,a,size) {
   const rank=d=>{
     switch(a.strategy){
       case "discount":return -d.cut;
-      case "low":return ["at_low","near_low","above_low","unknown"].indexOf(d.signal);
+      case "low":return signalRank(d);
       case "expiry":return d.expiry?Date.parse(d.expiry):Infinity;
       default:return d.amount;
     }
   };
-  const ordered=rows.map(row=>({row,offer:row.offers[0]}))
-    .sort((x,y)=>rank(x.offer)-rank(y.offer)||x.offer.amount-y.offer.amount);
+  const ordered=rows.map(row=>{
+    const offer=row.offers[0];
+    return {row,rank:rank(offer),cost:offer.currency===a.currency?units(offer.amount):null};
+  }).sort((x,y)=>x.rank-y.rank||x.cost-y.cost);
   const games=[];
-  let next=null;
-  for(let i=a.offset;i<ordered.length;i++){
-    const {row,offer}=ordered[i],cost=units(offer.amount);
-    if(offer.currency!==a.currency||cost===null||cost>cap)continue;
-    if(games.length===size){next=i;break;}
-    games.push(row);
+  let next=null,cheapestNext=Infinity,priceMatches=0;
+  for(const [i,{row,cost}] of ordered.entries()){
+    if(cost===null||cost>cap)continue;
+    priceMatches++;
+    if(i<a.offset)continue;
+    if(games.length<size)games.push(row);
+    else{
+      next??=i;
+      cheapestNext=Math.min(cheapestNext,cost);
+    }
   }
-  return {games,next,more:remaining=>next!==null&&ordered.slice(next).some(({offer})=>{
-    const cost=units(offer.amount);
-    return offer.currency===a.currency&&cost!==null&&cost<=units(remaining);
-  })};
+  return {games,next,priceMatches,more:remaining=>cheapestNext<=units(remaining)};
 }
 export function pickGames(rows,a) {
   const {units,display}=moneyUnits(a.currency);

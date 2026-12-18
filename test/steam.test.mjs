@@ -1,6 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {run,rpc} from "../src/core.mjs";
+const [idA,idB,idC]=["a","b","c"].map(c=>"00000000-0000-4000-8000-00000000000"+c);
 const env={STEAM_ID64:"76561190000000000",STEAM_API_KEY:"fake-steam",ITAD_API_KEY:"fake-itad",ITAD_ACCESS_TOKEN:"fake-access"};
 const call=(name,args={},send=fake)=>run(name,args,env,send);
 function fake(raw,opts){
@@ -22,13 +23,13 @@ function fake(raw,opts){
   assert(!raw.includes(env.STEAM_API_KEY));
   if(u.pathname==="/collection/games/v1"){
     assert.equal(opts.headers.Authorization,"Bearer fake-access");
-    return Response.json([{id:"b"}]);
+    return Response.json([{id:idB}]);
   }
   assert.equal(opts.headers["ITAD-API-Key"],"fake-itad");
   if(u.pathname==="/lookup/id/shop/61/v1")
-    return Response.json({"app/10":"a","app/20":"b","app/30":"c"});
+    return Response.json({"app/10":idA,"app/20":idB,"app/30":idC});
   assert.equal(u.pathname,"/games/prices/v3");
-  return Response.json([{id:"a",deals:[{cut:50,price:{amount:10,currency:u.searchParams.get("country")==="CN"?"CNY":"USD"}}]}]);
+  return Response.json([{id:idA,deals:[{cut:50,price:{amount:10,currency:u.searchParams.get("country")==="CN"?"CNY":"USD"}}]}]);
 }
 test("library totals refer to all pages",async()=>{
   const r=await call("steam_library",{limit:1});
@@ -73,8 +74,8 @@ test("MCP does not echo Steam key from fetch exception",async()=>{
 });
 
 test("unredeemed counts use one private lookup, never notes or false zeroes",async()=>{
-  let calls=0,rows=[{game:{id:"B"},redeemed:false,note:"private"},{game:{id:"b"},redeemed:false},
-    {game:{id:"a"},redeemed:true}];
+  let calls=0,rows=[{game:{id:idB.toUpperCase()},redeemed:false,note:"private"},{game:{id:idB},redeemed:false},
+    {game:{id:idA},redeemed:true}];
   const invoke=()=>call("check_ownership",{appIds:[10,20,30,40]},(url,o)=>{
     if(!url.includes("/copies/"))return fake(url,o);
     calls++;
@@ -85,9 +86,9 @@ test("unredeemed counts use one private lookup, never notes or false zeroes",asy
   assert.deepEqual(result.results.map(g=>g.unredeemedCopies),[0,2,0,null]);
   assert(!JSON.stringify(result).includes("private"));
   assert.equal(calls,1);
-  rows=[{game:{id:"c"},redeemed:false}];
+  rows=[{game:{id:idC},redeemed:false}];
   assert.equal((await invoke()).results[2].status,"unredeemed_copy");
-  rows=[{game:{id:"b"},redeemed:"false"}];
+  rows=[{game:{id:idB},redeemed:"false"}];
   assert.equal((await invoke()).results[1].unredeemedCopies,null);
 });
 
@@ -118,4 +119,48 @@ test("complete inline recent data needs no additional Steam request",async()=>{
   });
   assert.equal(stats.recentMinutes,45);
   assert.equal(calls,1);
+});
+
+test("malformed mappings never imply non-ownership or zero copies, including a known Steam purchase",async()=>{
+  const send=(url,o)=>url.includes("/lookup/")?Response.json({"app/10":"bad","app/30":123}):fake(url,o);
+  const r=await call("check_ownership",{appIds:[10,30,40]},send);
+  assert.deepEqual(r.results.map(x=>x.status),["steam_library","unmapped","unmapped"]);
+  assert(r.results.every(x=>x.id===null&&x.inCollection===null&&x.unredeemedCopies===null));
+  assert.deepEqual(r.results.map(x=>x.mappingInvalid),[true,true,undefined]);
+  const prices=await call("steam_prices",{appIds:[30],includeStoreLows:true},send);
+  assert.deepEqual(prices.results,[{steam:"app/30",id:null,mappingInvalid:true,prices:null,storeLows:null}]);
+  assert.equal((await call("game_details",{appId:30},send)).mappingInvalid,true);
+});
+
+test("invalid copies affect only their own IDs and unattributed records preserve positive lower bounds",async()=>{
+  const rows=[{game:{id:idC},redeemed:false},{game:{id:idB},redeemed:null}];
+  const invoke=async()=>(await call("check_ownership",{appIds:[10,20,30]},
+    (url,o)=>url.includes("/copies/")?Response.json(rows):fake(url,o))).results;
+  const valid=await invoke();
+  assert.deepEqual(valid.map(g=>g.unredeemedCopies),[0,null,1]);
+  assert.equal(valid[2].copiesIncomplete,undefined);
+  rows.push({game:{id:"bad"},redeemed:false});
+  const partial=await invoke();
+  assert.deepEqual(partial.map(g=>g.unredeemedCopies),[null,null,1]);
+  assert(partial.every(g=>g.copiesIncomplete));
+  assert.equal(partial[2].status,"unredeemed_copy");
+});
+
+test("incomplete Steam activity preserves known minutes and refuses conflicting totals",async()=>{
+  let recent=null;
+  const send=url=>url.includes("GetOwnedGames")?
+    Response.json({response:{games:[{appid:1,playtime_forever:100,playtime_2weeks:40},{appid:2,playtime_forever:10}]}}):
+    recent?Response.json({response:recent}):new Response(null,{status:503});
+  const library=()=>call("steam_library",{},send);
+  const partial=await library();
+  assert.deepEqual(partial.games.map(x=>x.minutes2weeks),[40,null]);
+  assert.equal(partial.recentMinutes,null);
+  recent={total_count:0};
+  const conflict=await library();
+  assert.equal(conflict.games[0].minutes2weeks,40);
+  assert(conflict.games[0].recentConflict);
+  assert.deepEqual([conflict.recentMinutes,conflict.recentGames,conflict.mostPlayed2weeks],[null,null,null]);
+  await assert.rejects(call("steam_library",{recentOnly:true},send),/unavailable/);
+  recent={total_count:2,games:[{appid:1,playtime_2weeks:40},{appid:2,playtime_2weeks:5}]};
+  assert.equal((await library()).recentMinutes,45);
 });

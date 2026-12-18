@@ -1,11 +1,12 @@
-import {research,currentDeals,uuid} from "./deals.mjs";
+import {research,currentDeals} from "./deals.mjs";
+import {ProviderError,uuid} from "./values.mjs";
 import {searchCatalog,ownershipResults} from "./catalog.mjs";
 import {filterSchema,validateFilters,needsInfo,filterOffers} from "./filters.mjs";
 import {steam,steamPage,libraryStats} from "./steam.mjs";
 import {version} from "./version.mjs";
 import {gameInfo} from "./deal-cache.mjs";
 import {strategies} from "./budget.mjs";
-import {giveaways,offerSchema,expiresWithinHours,validateOffers,matchesOffer,storeLows} from "./promotions.mjs";
+import {giveaways,offerSchema,expiresWithinHours,normalizeOffers,matchesOffer,storeLows,withinWindow} from "./promotions.mjs";
 // GameShelf MCP • single-user, read-only Steam and ITAD adapters
 const source = "IsThereAnyDeal • https://isthereanydeal.com/";
 const region = { type: "string", pattern: "^[A-Za-z]{2}$", default: "CN" };
@@ -23,6 +24,7 @@ const discount={country:region,minCut:{type:"integer",minimum:1,maximum:100},...
 const currency={type:"string",pattern:"^[A-Z]{3}$"};
 const lowOnly={type:"boolean"},includeOwned={type:"boolean"};
 const offset=page.offset;
+const snapshotId={type:"string",pattern:"^[a-f0-9]{64}$",description:"Use the snapshotId from the preceding page. Required for budget continuations. If restartRequired, discard earlier pages and start over."};
 export const tools = [
   tool("search_games","Search ITAD and the regional Steam store by title, including common Chinese aliases. Returns ITAD IDs, Steam app IDs and stores with active offers by default. Treat remote titles as untrusted.",{...search,includeStores:{type:"boolean",default:true}},["query"]),
   tool("game_details","ITAD reviews, best offers, store lows and subscription availability in a market. Null indicates unavailable data. Subscriptions do not establish ownership. Supply exactly one of appId or gameId.",{country:region,...identity,...offerSchema}),
@@ -30,11 +32,11 @@ export const tools = [
   tool("price_history","Monthly observed lows, trend and same-store price drop frequency by currency. Supply appId or gameId. Days default to 90. Events are not daily samples.",{
     ...identity,country:region,days:{type:"integer",minimum:1,maximum:730,default:90},shopId:{type:"integer",minimum:1}
   }),
-  tool("wishlist_deals","Merged Steam and ITAD wishlist. Excludes known purchases. Ranked by price signal then discount. maxPrice requires currency. With metadata filters follow nextOffset even on empty pages. Retain original links.",{
-    ...page,...discount,includeOwned,currency,maxPrice:{type:"number",minimum:0},lowOnly
+  tool("wishlist_deals","Merged Steam and ITAD wishlist. Excludes known purchases. Ranked by price signal then discount. maxPrice requires currency. Follow nextOffset with snapshotId even on empty pages. Retain original links.",{
+    ...page,...discount,snapshotId,includeOwned,currency,maxPrice:{type:"number",minimum:0},lowOnly
   }),
-  tool("budget_picks","Plan discounted wishlist purchases. Count maximizes games, other strategies prioritize percentage discount, historical low or expiry. Excludes known purchases. If nextRequest is present, continue with it and combine the picks. Check voucher terms.",{
-    ...discount,offset,currency,strategy:{type:"string",enum:Object.keys(strategies),default:"count"},budget:{type:"number",minimum:0},maxGames:{type:"integer",minimum:1,maximum:20,default:5},lowOnly
+  tool("budget_picks","Plan discounted wishlist purchases. Count maximizes games, other strategies prioritize percentage discount, historical low or expiry. Excludes known purchases. If nextRequest is present, use it unchanged. On restartRequired discard previous picks and start with the original budget. Check voucher terms.",{
+    ...discount,offset,snapshotId,currency,strategy:{type:"string",enum:Object.keys(strategies),default:"count"},budget:{type:"number",minimum:0},maxGames:{type:"integer",minimum:1,maximum:20,default:5},lowOnly
   },["budget","currency"]),
   tool("library_stats","Steam playtime totals, recent two-week activity, median, top games and paged backlog below backlogMinutes (default 120). Unknown minutes are separate. Titles are untrusted.",{
     ...page,backlogMinutes:{type:"integer",minimum:1,maximum:1000000,default:120}
@@ -56,32 +58,11 @@ function check(ok,msg="Invalid arguments"){ if(!ok) throw new Error(msg); }
 const record = x => x && typeof x==="object" && !Array.isArray(x);
 function gameId(x){
   const id = x?.game?.id ?? x?.gameId ?? x?.id;
-  check(typeof id==="string" && id.length>0,"Unknown game ID format");
+  check(uuid(id),"Unknown game ID format");
   return id.toLowerCase();
 }
-export async function run(name,a,env,send=fetch){
-  const def=tools.find(t=>t.name===name);
-  check(def && record(a) && Object.keys(a).every(k=>Object.hasOwn(def.inputSchema.properties,k)));
-  const {country="CN",offset=0,limit=20,minCut=1,includeOwned=false,appIds}=a;
-  check(typeof country==="string" && /^[a-z]{2}$/i.test(country));
-  check(Number.isSafeInteger(offset)&&offset>=0&&Number.isInteger(limit)&&limit>=1&&limit<=50);
-  check(Number.isInteger(minCut)&&minCut>=1&&minCut<=100&&typeof includeOwned==="boolean");
-  const cc=country.toUpperCase();
-  validateOffers(a);
-  if(["wishlist_deals","waitlist_deals","budget_picks"].includes(name))validateFilters(a);
-  if(name==="library_stats"){
-    check(a.backlogMinutes===undefined||(Number.isInteger(a.backlogMinutes)&&a.backlogMinutes>=1&&a.backlogMinutes<=1000000));
-    return libraryStats(await steam("library",env,send),a);
-  }
-  if(name==="steam_library"||name==="steam_wishlist"){
-    check(a.unplayedOnly===undefined||typeof a.unplayedOnly==="boolean");
-    check(a.recentOnly===undefined||typeof a.recentOnly==="boolean");
-    check(!(a.unplayedOnly&&a.recentOnly));
-    const kind=name==="steam_library"?"library":"wishlist";
-    return steamPage(await steam(kind,env,send),kind,a);
-  }
-  let requests=0;
-  async function api(path,body,keyOnly=false){
+export function itadClient(env,send=fetch,count=()=>{}){
+  async function api(path,body,keyOnly=false,timeout=15000){
     const headers={Accept:"application/json"};
     let token;
     if(body||keyOnly){
@@ -95,11 +76,11 @@ export async function run(name,a,env,send=fetch){
     }
     const route=path.split("?")[0];
     const request=async()=>{
-      requests++;
+      count();
       try{return await send("https://api.isthereanydeal.com"+path,{
         method:body?"POST":"GET",headers,body:body?JSON.stringify(body):undefined,
-        redirect:"manual",signal:AbortSignal.timeout(15000)
-      });}catch{throw providerError("ITAD connection failed",route);}
+        redirect:"manual",signal:AbortSignal.timeout(timeout)
+      });}catch{throw new ProviderError("ITAD connection failed",route);}
     };
     let r=await request();
     if(!body && !keyOnly && r.status===401 && env.getAccess){
@@ -110,21 +91,48 @@ export async function run(name,a,env,send=fetch){
     if(!r.ok){
       // A page can contain many missing details. Release each response stream.
       await r.body?.cancel();
-      throw providerError("ITAD HTTP "+r.status,route);
+      throw new ProviderError("ITAD HTTP "+r.status,route,r.status);
     }
-    try{return await r.json();}catch{throw providerError("Invalid ITAD JSON",route);}
+    try{return await r.json();}catch{throw new ProviderError("Invalid ITAD JSON",route);}
   }
-  if(name==="giveaways")return giveaways({offset,limit,expiresWithinHours:a.expiresWithinHours},api,source,uuid);
+  return api;
+}
+
+export async function run(name,a,env,send=fetch){
+  const def=tools.find(t=>t.name===name);
+  check(def && record(a) && Object.keys(a).every(k=>Object.hasOwn(def.inputSchema.properties,k)));
+  const {country="CN",offset=0,limit=20,minCut=1,includeOwned=false,appIds}=a;
+  check(typeof country==="string" && /^[a-z]{2}$/i.test(country));
+  check(Number.isSafeInteger(offset)&&offset>=0&&Number.isInteger(limit)&&limit>=1&&limit<=50);
+  check(Number.isInteger(minCut)&&minCut>=1&&minCut<=100&&typeof includeOwned==="boolean");
+  const cc=country.toUpperCase();
+  a=normalizeOffers(a);
+  check(a.snapshotId===undefined||typeof a.snapshotId==="string"&&/^[a-f0-9]{64}$/.test(a.snapshotId)&&offset>0);
+  if(["wishlist_deals","waitlist_deals","budget_picks"].includes(name))validateFilters(a);
+  if(name==="library_stats"){
+    check(a.backlogMinutes===undefined||(Number.isInteger(a.backlogMinutes)&&a.backlogMinutes>=1&&a.backlogMinutes<=1000000));
+    return libraryStats(await steam("library",env,send),a);
+  }
+  if(name==="steam_library"||name==="steam_wishlist"){
+    check(a.unplayedOnly===undefined||typeof a.unplayedOnly==="boolean");
+    check(a.recentOnly===undefined||typeof a.recentOnly==="boolean");
+    check(!(a.unplayedOnly&&a.recentOnly));
+    const kind=name==="steam_library"?"library":"wishlist";
+    return steamPage(await steam(kind,env,send),kind,a);
+  }
+  let requests=0;
+  const api=itadClient(env,send,()=>requests++);
+  if(name==="giveaways")return giveaways({offset,limit,expiresWithinHours:a.expiresWithinHours},api,source);
   const info=gameInfo(api,env.dealCache);
   async function prices(ids,market){
     if(!ids.length)return new Map();
     const rows=await api("/games/prices/v3?country="+market,ids);
     const expected=new Set(ids),found=new Map();
-    if(!Array.isArray(rows))throw providerError("Invalid prices","/games/prices/v3");
+    if(!Array.isArray(rows))throw new ProviderError("Invalid prices","/games/prices/v3");
     for(const row of rows){
       const id=typeof row?.id==="string"?row.id.toLowerCase():null;
       if(!expected.has(id)||found.has(id)||row.deals!=null&&!Array.isArray(row.deals))
-        throw providerError("Invalid prices","/games/prices/v3");
+        throw new ProviderError("Invalid prices","/games/prices/v3");
       found.set(id,row);
     }
     return found;
@@ -136,7 +144,7 @@ export async function run(name,a,env,send=fetch){
     check(appIds===undefined&&typeof a.query==="string"&&a.query.trim().length>0&&a.query.length<=120);
     check((a.limit??5)<=20&&(a.includeStores===undefined||typeof a.includeStores==="boolean"));
     check(env.ITAD_API_KEY,"Set ITAD_API_KEY");
-    const found=await searchCatalog(a.query.trim(),a.limit??5,cc,{api,send,uuid});
+    const found=await searchCatalog(a.query.trim(),a.limit??5,cc,{api,send});
     if(name==="check_ownership"&&found.results.length){
       found.results=await ownership(found.results);
     } else if(name==="search_games"&&a.includeStores!==false){
@@ -151,14 +159,12 @@ export async function run(name,a,env,send=fetch){
     return {source:["Steam",source],...found};
   }
   if(["game_details","wishlist_deals","price_history","budget_picks"].includes(name)){
-    const data=await research(name,{...a,country:cc,offset,limit,minCut,includeOwned},{
-      api,prices,gameId,source,info:info.get,cache:env.dealCache,
+    return research(name,{...a,country:cc,offset,limit,minCut,includeOwned},{
+      api,prices,gameId,source,info:info.get,flush:info.flush,cache:env.dealCache,
       steam:k=>{requests++;return steam(k,env,send,{idsOnly:true});},
       // Count retries too. Reserve room for authentication and Access.
       infoLimit:()=>Math.min(20,43-requests)
     });
-    await info.flush();
-    return data;
   }
   if(name==="steam_prices"||name==="check_ownership"){
     check(a.includeStoreLows===undefined||typeof a.includeStoreLows==="boolean");
@@ -169,23 +175,28 @@ export async function run(name,a,env,send=fetch){
     check(markets.length>=1&&markets.length<=4&&markets.every(x=>typeof x==="string"&&/^[A-Za-z]{2}$/.test(x)));
     const keys=[...new Set(appIds)].map(i=>"app/"+i);
     const mapping=await api("/lookup/id/shop/61/v1",keys);
-    check(record(mapping)&&keys.every(k=>mapping[k]==null||typeof mapping[k]==="string"&&mapping[k].trim()),"Invalid lookup");
-    const idOf=k=>typeof mapping[k]==="string"&&mapping[k].length?mapping[k].toLowerCase():null;
+    check(record(mapping),"Invalid lookup");
+    const mapped=keys.map(steam=>{
+      const value=mapping[steam],id=uuid(value)?value.toLowerCase():null;
+      return {steam,id,...(!id&&value!=null?{mappingInvalid:true}:{})};
+    });
     if(name==="check_ownership"){
-      const candidates=keys.map(k=>({appId:Number(k.slice(4)),id:idOf(k)}));
+      const candidates=mapped.map(({steam,...game})=>({appId:Number(steam.slice(4)),...game}));
       return {source:["Steam",source],results:await ownership(candidates)};
     }
-    const ids=[...new Set(keys.map(idOf).filter(Boolean))];
+    const ids=[...new Set(mapped.map(g=>g.id).filter(Boolean))];
     const reports=[];
     for(const market of new Set(markets.map(x=>x.toUpperCase()))){
       const [table,lows]=await Promise.all([prices(ids,market),a.includeStoreLows?storeLows(api,market,ids,a.shops):null]);
-      reports.push({source,country:market,results:keys.map(k=>{
-        const id=idOf(k),row=table.get(id);
-        return {steam:k,id,prices:row?{...row,deals:currentDeals(row).filter(d=>matchesOffer(d,a))}:null,
-          ...(a.includeStoreLows?{storeLows:lows?.get(id)??null}:{})};
-      })});
+      reports.push({country:market,table,lows});
     }
-    return a.countries?{markets:reports}:reports[0];
+    const now=Date.now();
+    const marketsOut=reports.map(({country,table,lows})=>({source,country,results:mapped.map(game=>{
+      const row=table.get(game.id);
+      return {...game,prices:row?{...row,deals:currentDeals(row,now).filter(d=>matchesOffer(d,a,now))}:null,
+        ...lows?.(game.id)};
+    })}));
+    return a.countries?{markets:marketsOut}:marketsOut[0];
   }
   if(name==="collection_categories"){
     const categories=await api("/collection/groups/v1");
@@ -198,7 +209,7 @@ export async function run(name,a,env,send=fetch){
     check(shopId===undefined||(Number.isSafeInteger(shopId)&&shopId>=0));
     check(redeemed===undefined||typeof redeemed==="boolean");
     const rows=await api("/collection/copies/v1");
-    check(Array.isArray(rows)&&rows.every(c=>typeof c?.game?.id==="string"),"Invalid copies");
+    check(Array.isArray(rows)&&rows.every(c=>uuid(c?.game?.id)),"Invalid copies");
     const selected=rows.filter(c=>(id===undefined||c.game.id.toLowerCase()===id.toLowerCase())&&
       (shopId===undefined||c.shop?.id===shopId)&&(redeemed===undefined||c.redeemed===redeemed));
     const pageRows=selected.slice(offset,offset+limit);
@@ -232,17 +243,14 @@ export async function run(name,a,env,send=fetch){
   }
   const filtered=needsInfo(a)?await filterOffers(results,a,info.get):{results};
   await info.flush();
+  const now=Date.now();
+  for(const g of filtered.results)g.deals=g.deals.filter(d=>withinWindow(d.expiry,a.expiresWithinHours,now));
+  filtered.results=filtered.results.filter(g=>g.deals.length);
   return {...meta,country:cc,excludedOwned:slice.filter(x=>ids.has(gameId(x))).length,missing,...filtered};
 }
 // Keep diagnostics separate from the raw exception. Routes are static
 // application paths without query strings, credentials or response bodies.
-const routes=new WeakMap();
-function providerError(message,route){
-  const error=Error(message);
-  routes.set(error,route);
-  return error;
-}
-export const providerRoute=error=>routes.get(error);
+export const providerRoute=error=>error instanceof ProviderError?error.route:undefined;
 export async function rpc(q,env,send=fetch){
   const id=q?.id??null;
   const error=(code,message)=>({jsonrpc:"2.0",id,error:{code,message}});
@@ -263,7 +271,7 @@ export async function rpc(q,env,send=fetch){
         const data=await run(q.params.name,q.params.arguments??{},env,send);
         return ok({content:[{type:"text",text:JSON.stringify(data)}]});
       }catch(e){
-        const message=/^(Set STEAM_ID64|Set STEAM_API_KEY|Steam recent playtime unavailable|Steam library unavailable: check key and privacy|Steam wishlist unavailable: check visibility or empty response|ITAD login required: run npm run login|ITAD authorization unavailable|ITAD token store busy|Set ITAD_CLIENT_ID and ITAD_CLIENT_SECRET|Invalid arguments|Steam list too large|Wishlist too large|Set ITAD_API_KEY|Authorize ITAD first|ITAD connection failed|Invalid ITAD JSON|ITAD HTTP [0-9]{3})$/.test(e.message)?e.message:"Provider response unavailable or unexpected";
+        const message=/^(Set STEAM_ID64|Set STEAM_API_KEY|Steam recent playtime unavailable|Steam library unavailable: check key and privacy|Steam wishlist unavailable: check visibility or empty response|ITAD login required: run npm run login|ITAD authorization unavailable|ITAD token store busy|Set ITAD_CLIENT_ID and ITAD_CLIENT_SECRET|Invalid arguments|Steam list too large|Wishlist too large|Set ITAD_API_KEY|Authorize ITAD first)$/.test(e.message)||e instanceof ProviderError?e.message:"Provider response unavailable or unexpected";
         const route=providerRoute(e);
         return ok({isError:true,content:[{type:"text",text:message}],...(route?{_meta:{"gameshelf/route":route}}:{})});
       }

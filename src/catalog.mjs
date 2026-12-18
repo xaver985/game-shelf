@@ -1,3 +1,4 @@
+import {uuid} from "./values.mjs";
 import {titleTerms} from "./title-aliases.mjs";
 
 // Compare names only for ranking. Cross-store joins and ownership use IDs.
@@ -26,7 +27,7 @@ async function steamSearch(query,country,send) {
   }
 }
 
-export async function searchCatalog(query,limit,country,{api,send,uuid}) {
+export async function searchCatalog(query,limit,country,{api,send}) {
   const {term,alias}=titleTerms(query);
   const find=async title=>{
     const params=new URLSearchParams({title,results:String(limit)});
@@ -102,6 +103,7 @@ export async function searchCatalog(query,limit,country,{api,send,uuid}) {
     const key = id??("steam/"+item.id);
     const g = byId.get(key) ?? byApp.get(item.id) ??
       {id,title:item.name,type:item.type==="app"?null:item.type,appIds:[],sources:[]};
+    if(!g.id&&forward["app/"+item.id]!=null)g.mappingInvalid=true;
     if (!g.appIds.includes(item.id)) g.appIds.push(item.id);
     if (!g.sources.includes("Steam")) g.sources.push("Steam");
     if (g.title!==item.name && (!g.steamTitle || normalized(item.name)===exact)) g.steamTitle=item.name;
@@ -123,31 +125,36 @@ export async function searchCatalog(query,limit,country,{api,send,uuid}) {
 
 // One copy lookup for the whole result set. Notes, tags and prices never
 // leave this function. Missing data cannot establish a zero count.
-async function pendingCopies(api,gameId){
-  try{
-    const copies=await api("/collection/copies/v1"),counts=new Map();
-    requireData(Array.isArray(copies));
-    for(const copy of copies){
-      requireData(typeof copy?.game?.id==="string"&&typeof copy.redeemed==="boolean");
-      const id=gameId(copy);
-      if(!copy.redeemed)counts.set(id,(counts.get(id)??0)+1);
-    }
-    return counts;
-  }catch{return null;}
+async function pendingCopies(api){
+  const copies=await api("/collection/copies/v1",undefined,false,5000).catch(()=>null);
+  if(!Array.isArray(copies))return null;
+  const counts=new Map(),invalid=new Set();
+  let unidentified=false;
+  for(const copy of copies){
+    if(!uuid(copy?.game?.id)){unidentified=true;continue;}
+    const id=copy.game.id.toLowerCase();
+    if(typeof copy.redeemed!=="boolean")invalid.add(id);
+    else if(!copy.redeemed)counts.set(id,(counts.get(id)??0)+1);
+  }
+  return id=>{
+    const incomplete=unidentified||invalid.has(id);
+    return {unredeemedCopies:counts.get(id)??(incomplete?null:0),...(incomplete?{copiesIncomplete:true}:{})};
+  };
 }
 export async function ownershipResults(candidates,{api,library,gameId}) {
-  const [rows,collection] = await Promise.all([library(),api("/collection/games/v1")]);
+  const mapped=candidates.some(g=>g.id);
+  const [rows,collection,pending] = await Promise.all([library(),mapped?api("/collection/games/v1"):[],
+    mapped?pendingCopies(api):null]);
   requireData(Array.isArray(collection));
   const owned = new Set(rows.map(g=>g.appId));
   const saved = new Set(collection.map(gameId));
-  const pending=candidates.some(g=>g.id)?await pendingCopies(api,gameId):null;
   return candidates.map(g=>{
     const ids = g.appIds??[g.appId];
     const inSteam = ids.length ? ids.some(n=>owned.has(n)) : null;
     const inCollection = g.id ? saved.has(g.id) : null;
-    const unredeemedCopies=g.id&&pending?(pending.get(g.id)??0):null;
+    const copies=g.id&&pending?pending(g.id):{unredeemedCopies:null};
     const status = inSteam ? "steam_library" : inCollection ? "itad_collection" :
-      unredeemedCopies>0 ? "unredeemed_copy" : inSteam===null || inCollection===null ? "unmapped" : "not_listed";
-    return {...g,inSteam,inCollection,status,unredeemedCopies};
+      copies.unredeemedCopies>0 ? "unredeemed_copy" : inSteam===null || inCollection===null ? "unmapped" : "not_listed";
+    return {...g,inSteam,inCollection,status,...copies};
   });
 }

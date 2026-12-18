@@ -1,3 +1,5 @@
+import {money,timestamp} from "./values.mjs";
+
 const day = 86400000;
 const isoDay = ms => new Date(ms).toISOString().slice(0,10);
 const rounded = n => Math.round(n*100)/100;
@@ -10,7 +12,7 @@ export function summarizeHistory(rows,days,now) {
   const events=[];
   let ignored=0;
   for (const r of rows) {
-    const at=typeof r?.timestamp==="string"?Date.parse(r.timestamp):NaN;
+    const at=timestamp(r?.timestamp);
     if (!Number.isFinite(at) || !Number.isSafeInteger(r.shop?.id)) {ignored++;continue;}
     if (at>=since && at<=now) events.push({at,shop:r.shop.id,deal:r.deal});
   }
@@ -20,7 +22,7 @@ export function summarizeHistory(rows,days,now) {
     previous.delete(shop);
     if (deal===null) continue;
     const {amount,currency}=deal?.price??{};
-    if (!Number.isFinite(amount) || amount<0 || typeof currency!=="string" || !/^[A-Z]{3}$/.test(currency)) {
+    if (!money(deal?.price)) {
       ignored++;
       continue;
     }

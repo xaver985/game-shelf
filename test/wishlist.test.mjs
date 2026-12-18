@@ -31,7 +31,7 @@ function fixture({size=2,count=2,cache=dealCache()}={}) {
     if(path.includes("/prices/"))return Response.json(data.prices(keys));
     if(path.includes("/info/")){
       const item=data.info(new URL(url).searchParams.get("id"));
-      return item===null?new Response(null,{status:404}):Response.json(item);
+      return item===null?new Response(null,{status:404}):item instanceof Response?item:Response.json(item);
     }
     if(path.includes("/waitlist/"))return Response.json(data.wait);
     if(path.includes("/collection/"))return data.collection===null?
@@ -319,4 +319,124 @@ test("metadata pages share details without caching ownership or current prices",
   await call("game_details",{gameId:id(2)});
   assert.equal(calls.filter(c=>c.path.includes("/info/")).length,2);
   assert.equal(calls.filter(c=>c.path.includes("/prices/")).length,3);
+});
+
+const baseTime=Date.parse("2032-01-01T00:00:00Z");
+const after=ms=>new Date(baseTime+ms).toISOString();
+
+test("rolling expiry windows invalidate plans when a candidate enters or leaves between pages",async t=>{
+  t.mock.timers.enable({apis:["Date"],now:baseTime});
+  for(const edge of [1000,3601000]){
+    t.mock.timers.setTime(baseTime);
+    const {data,call}=fixture({size:24,count:24});
+    data.prices=keys=>keys.map(key=>({id:key,deals:[{...offer,expiry:after(key===id(1)?edge:1800000)}]}));
+    data.info=key=>({title:"Title",type:key>=id(20)?"game":"dlc"});
+    const first=await call("budget_picks",{currency:"CNY",budget:100,maxGames:3,gamesOnly:true,expiresWithinHours:1});
+    assert.match(first.nextRequest.snapshotId,/^[0-9a-f]{64}$/);
+    const stable=await call("budget_picks",first.nextRequest);
+    assert.deepEqual([...first.games,...stable.games].map(g=>g.id),[20,21,22].map(id));
+    assert.equal(stable.remaining,70);
+    t.mock.timers.tick(2000);
+    const changed=await call("budget_picks",first.nextRequest);
+    assert.equal(changed.status,"plan_changed");
+    assert.deepEqual([changed.restartRequired,changed.games,changed.total,changed.remaining,changed.nextRequest],
+      [true,[],0,first.remaining,null]);
+  }
+});
+
+test("same IDs with changed offers or strategy require a fresh plan after cache expiry",async t=>{
+  t.mock.timers.enable({apis:["Date"],now:baseTime});
+  const {data,call}=fixture({size:23,count:23});
+  data.info=()=>({title:"DLC",type:"dlc"});
+  const first=await call("budget_picks",{currency:"CNY",budget:50,gamesOnly:true});
+  const {snapshotId,...legacy}=first.nextRequest;
+  assert((await call("budget_picks",legacy)).restartRequired);
+  assert((await call("budget_picks",{...first.nextRequest,strategy:"low"})).restartRequired);
+  t.mock.timers.tick(60001);
+  data.prices=keys=>keys.map(key=>({id:key,deals:[{...offer,voucher:"NEW"}]}));
+  assert((await call("budget_picks",first.nextRequest)).restartRequired);
+});
+
+test("only affordable prices in exact currency units count, including at zero budget",async()=>{
+  for(const [currency,step] of [["JPY",1],["CNY",0.01],["KWD",0.001]]){
+    const {data,call}=fixture({size:4,count:4});
+    data.info=()=>({title:"Base",type:"game"});
+    data.prices=keys=>keys.map((id,i)=>({id,deals:[{...offer,price:{amount:[0,step,step/2,2*step][i],currency}}]}));
+    for(const budget of [0,step]){
+      const r=await call("budget_picks",{currency,budget,gamesOnly:true});
+      assert.deepEqual([r.priceMatches,r.inspected,r.total,r.remaining],[budget?2:1,budget?2:1,budget,0]);
+    }
+  }
+});
+
+test("equal prices and cuts prefer earlier known expiry, then stable store and offer IDs",async t=>{
+  t.mock.timers.enable({apis:["Date"],now:baseTime});
+  const {data,call}=fixture();
+  const options=[{...offer,expiry:after(5000)},{...offer,expiry:null},
+    ...[["B",2],["Z",1],["A",1]].map(([suffix,id])=>({...offer,shop:{id,name:"Shop"},url:offer.url+suffix,expiry:after(1000)}))];
+  data.prices=()=>[{id:id(1),deals:options},{id:id(2),deals:[{...offer,expiry:after(2000)}]}];
+  for(let n=0;n<2;n++){
+    const result=await call("budget_picks",{budget:10,currency:"CNY",strategy:"expiry"});
+    assert.equal(result.games[0].id,id(1));
+    assert.equal(result.games[0].offers[0].url,offer.url+"A");
+    options.reverse();
+  }
+});
+
+test("deadlines are rechecked after metadata, title lookup and cache writes before returning totals",async t=>{
+  t.mock.timers.enable({apis:["Date"],now:baseTime});
+  for(const name of ["budget_picks","wishlist_deals","waitlist_deals","game_details"]){
+    t.mock.timers.setTime(baseTime);
+    const cache=dealCache(),write=cache.write;
+    cache.write=async(...args)=>{await write(...args);if(args[0]==="info")t.mock.timers.tick(2000);};
+    const {data,call}=fixture({size:1,count:1,cache});
+    data.info=()=>({title:"Base",type:"game"});
+    data.prices=keys=>keys.map(id=>({id,deals:[{...offer,expiry:after(1000)}]}));
+    if(name==="waitlist_deals")data.wait=[{id:id(1)}];
+    const args=name==="game_details"?{appId:1}:name==="budget_picks"?{budget:25,currency:"CNY",gamesOnly:true}:
+      name==="waitlist_deals"?{gamesOnly:true}:{};
+    const r=await call(name,args);
+    assert.deepEqual(r.games??r.results??r.offers,[]);
+    if(name==="budget_picks")assert.deepEqual([r.restartRequired,r.total,r.remaining,r.nextRequest],[true,0,25,null]);
+  }
+});
+
+test("invalid individual metadata is skipped but authorization, transport and throttling still fail",async()=>{
+  const {data,call,env}=fixture();
+  data.info=key=>key===id(1)?{title:" ",type:"game"}:{title:"Good",type:"game"};
+  const r=await call("wishlist_deals",{gamesOnly:true});
+  assert.deepEqual([r.unavailable,r.games.map(g=>g.id)],[1,[id(2)]]);
+  assert.equal((await env.dealCache.read("info")).value.length,1);
+  await assert.rejects(call("game_details",{gameId:id(1)}),/Invalid game information/);
+  for(const status of [403,429,0]){
+    data.info=()=>{if(!status)throw Error("network");return new Response(null,{status});};
+    await assert.rejects(call("wishlist_deals",{gamesOnly:true}),status?new RegExp("HTTP "+status):/connection failed/);
+  }
+});
+
+test("a failed refresh never reuses stale prices and the snapshot catches cross-request changes",async()=>{
+  const saved=new Map();
+  let fail=false;
+  const store={get:k=>saved.get(k),put(k,v){if(fail)throw Error();saved.set(k,v);}};
+  const {data,page}=fixture({cache:dealCache(store)});
+  await page({limit:1});
+  fail=true;
+  data.prices=keys=>keys.map(key=>({id:key,deals:[{...offer,cut:key===id(2)?90:50}]}));
+  const fresh=await page({limit:1});
+  assert.equal(fresh.games[0].id,id(2));
+  const args={offset:fresh.nextOffset,limit:1,snapshotId:fresh.snapshotId};
+  assert.equal((await page(args)).games[0].id,id(1));
+  const other=fixture({cache:dealCache(store)});
+  const r=await other.page(args);
+  assert.deepEqual([r.restartRequired,r.games,r.nextOffset],[true,[],null]);
+  await assert.rejects(page({...args,snapshotId:"bad"}),/Invalid arguments/);
+});
+
+test("seller and DRM cache keys ignore case, whitespace, Unicode width, duplicates and order",async()=>{
+  const {data,page,calls}=fixture();
+  data.prices=keys=>keys.map(id=>({id,deals:[{...offer,shop:{name:"Store"},drm:[{name:"Steam"}]}]}));
+  const first=await page({limit:1,shops:["Store","Other"],drm:["ＳＴＥＡＭ"]});
+  const next=await page({limit:1,offset:1,snapshotId:first.snapshotId,shops:["other"," STORE ","store"],drm:["Steam","steam"]});
+  assert.equal(next.games[0].id,id(2));
+  assert.equal(calls.filter(c=>c.path.includes("prices")).length,1);
 });
