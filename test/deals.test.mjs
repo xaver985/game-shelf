@@ -50,7 +50,7 @@ test("details use API key for info and never forward private fields",async()=>{
     }
     return Response.json([]);
   });
-  assert.equal(calls,3);
+  assert.equal(calls,5);
   assert.equal(r.reviews[0].score,91);
   assert.equal(r.reviews[0].secret,undefined);
   await assert.rejects(run("game_details",{appId:1,gameId:id(1)},{}));

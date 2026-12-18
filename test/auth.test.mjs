@@ -6,7 +6,7 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {localStore} from "../src/local-store.mjs";
 import {tokenProvider,exchange,loginRequired} from "../src/oauth.mjs";
-import {rpc} from "../src/core.mjs";
+import {rpc,tools} from "../src/core.mjs";
 
 const env={ITAD_CLIENT_ID:"client",ITAD_CLIENT_SECRET:"secret"};
 const old={access:"old",refresh:"original",client:"client",expires:1};
@@ -105,7 +105,7 @@ test("stdio process speaks newline-delimited MCP without credentials",()=>{
   });
   assert.ifError(result.error);
   assert.equal(result.status,0);
-  assert.equal(JSON.parse(result.stdout).result.tools.length,14);
+  assert.equal(JSON.parse(result.stdout).result.tools.length,tools.length);
 });
 
 test("token endpoint receives an explicitly encoded form and optional null fields",async()=>{

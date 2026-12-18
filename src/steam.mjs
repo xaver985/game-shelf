@@ -27,22 +27,52 @@ export async function steam(kind,env,send,{idsOnly=false}={}) {
         {appId:g.appid,title:typeof g.name==="string"?g.name:null,minutes:minutes(g.playtime_forever)}:
         {appId:g.appid,priority:minutes(g.priority)});
     }
+    if(library&&!idsOnly&&rows.length){
+      const recent=await recentMinutes(rows,url,send);
+      for(const g of unique.values())g.minutes2weeks=recent?(recent.get(g.appId)??0):null;
+    }
     return [...unique.values()];
   }catch{
     throw Error(library?"Steam library unavailable: check key and privacy":"Steam wishlist unavailable: check visibility or empty response");
   }
 }
 
-export function steamPage(rows,kind,{offset=0,limit=20,unplayedOnly=false}){
+// GetOwnedGames can omit recent playtime. Fall back to one complete list,
+// and only join IDs already present in the configured Steam library.
+async function recentMinutes(rows,ownedUrl,send){
+  const values=games=>new Map(games.map(g=>[g.appid,minutes(g.playtime_2weeks)]));
+  if(rows.every(g=>minutes(g.playtime_2weeks)!==null))return values(rows);
+  const url=new URL("/IPlayerService/GetRecentlyPlayedGames/v1/",ownedUrl);
+  for(const key of ["steamid","key"])url.searchParams.set(key,ownedUrl.searchParams.get(key));
+  try{
+    const r=await send(url.href,{method:"GET",redirect:"manual",signal:AbortSignal.timeout(10000)});
+    if(!r.ok){await r.body?.cancel();return null;}
+    const {total_count,games=[]}=(await r.json()).response;
+    if(!Array.isArray(games)||total_count!==games.length||
+      games.some(g=>!positive(g?.appid)||minutes(g.playtime_2weeks)===null))return null;
+    const recent=values(games);
+    return recent.size===total_count?recent:null;
+  }catch{return null;}
+}
+
+function recentStats(rows){
+  const known=rows.every(g=>Number.isSafeInteger(g.minutes2weeks));
+  const recent=known?rows.filter(g=>g.minutes2weeks>0).sort((a,b)=>b.minutes2weeks-a.minutes2weeks||a.appId-b.appId):null;
+  return {recentGames:recent?.length??null,recentMinutes:recent?.reduce((sum,g)=>sum+g.minutes2weeks,0)??null,
+    mostPlayed2weeks:recent?.slice(0,5)??null};
+}
+
+export function steamPage(rows,kind,{offset=0,limit=20,unplayedOnly=false,recentOnly=false}){
   const library=kind==="library";
   const zero=rows.filter(g=>g.minutes===0).length;
-  const visible=unplayedOnly?rows.filter(g=>g.minutes===0):rows;
-  const rank=g=>library?-(g.minutes??-1):(g.priority??Number.MAX_SAFE_INTEGER);
+  if(recentOnly&&rows.some(g=>g.minutes2weeks===null))throw Error("Steam recent playtime unavailable");
+  const visible=recentOnly?rows.filter(g=>g.minutes2weeks>0):unplayedOnly?rows.filter(g=>g.minutes===0):rows;
+  const rank=g=>recentOnly?-g.minutes2weeks:library?-(g.minutes??-1):(g.priority??Number.MAX_SAFE_INTEGER);
   const sorted=[...visible].sort((a,b)=>rank(a)-rank(b)||a.appId-b.appId);
   return {
     source:"Steam",total:rows.length,matched:sorted.length,offset,
     nextOffset:offset+limit<sorted.length?offset+limit:null,
-    ...(library?{zeroMinutes:zero,unknownMinutes:rows.filter(g=>g.minutes===null).length,
+    ...(library?{...recentStats(rows),zeroMinutes:zero,unknownMinutes:rows.filter(g=>g.minutes===null).length,
       recordedMinutes:rows.reduce((sum,g)=>sum+(g.minutes??0),0)}:{}),
     games:sorted.slice(offset,offset+limit)
   };
@@ -58,7 +88,7 @@ export function libraryStats(rows,{offset=0,limit=20,backlogMinutes=120}){
   const middle=Math.floor(ordered.length/2);
   const medianMinutes=known.length?(ordered[middle].minutes+ordered[known.length-1-middle].minutes)/2:null;
   return {source:"Steam",total:rows.length,unknownMinutes:rows.length-known.length,zeroMinutes:zero,
-    played:known.length-zero,recordedMinutes,medianMinutes,backlogMinutes,
+    played:known.length-zero,recordedMinutes,medianMinutes,backlogMinutes,...recentStats(rows),
     backlogCount:backlog.length,lightlyPlayed:backlog.length-zero,
     backlogPercentOfKnown:known.length?Math.round(backlog.length*1000/known.length)/10:null,
     mostPlayed:ordered.slice(-5).reverse().filter(g=>g.minutes>0),

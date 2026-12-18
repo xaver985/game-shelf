@@ -33,9 +33,11 @@ wrangler secret list --help | grep -q -- '--format'
 sed 's/replace-with-d1-id/00000000-0000-4000-8000-000000000000/' wrangler.access.example.toml > wrangler.access.toml
 wrangler d1 execute DB --local -c wrangler.access.toml --file schema.sql
 wrangler d1 execute DB --local -c wrangler.access.toml --command 'SELECT count(*) FROM vault'
-wrangler dev -c wrangler.toml --local --port 8787 > worker.log 2>&1 &
+# Exercise the deployable module directly, without starting a source watcher.
+wrangler deploy --dry-run -c wrangler.toml --outdir "$RUNNER_TEMP/build"
+wrangler dev "$RUNNER_TEMP/build/worker.js" --no-bundle -c wrangler.toml --local --port 8787 > "$RUNNER_TEMP/worker.log" 2>&1 &
 pid=$!
-trap 'kill "$pid" 2>/dev/null || true' EXIT
+trap 'kill "$pid" 2>/dev/null || true; wait "$pid" || true' EXIT
 for i in {1..30}; do
   if curl --silent -o /dev/null http://127.0.0.1:8787/setup; then break; fi
   sleep 1

@@ -71,3 +71,51 @@ test("MCP does not echo Steam key from fetch exception",async()=>{
   assert(r.result.isError);
   assert(!JSON.stringify(r).includes(env.STEAM_API_KEY));
 });
+
+test("unredeemed counts use one private lookup, never notes or false zeroes",async()=>{
+  let calls=0,rows=[{game:{id:"B"},redeemed:false,note:"private"},{game:{id:"b"},redeemed:false},
+    {game:{id:"a"},redeemed:true}];
+  const invoke=()=>call("check_ownership",{appIds:[10,20,30,40]},(url,o)=>{
+    if(!url.includes("/copies/"))return fake(url,o);
+    calls++;
+    assert.equal(o.headers.Authorization,"Bearer fake-access");
+    return Response.json(rows);
+  });
+  const result=await invoke();
+  assert.deepEqual(result.results.map(g=>g.unredeemedCopies),[0,2,0,null]);
+  assert(!JSON.stringify(result).includes("private"));
+  assert.equal(calls,1);
+  rows=[{game:{id:"c"},redeemed:false}];
+  assert.equal((await invoke()).results[2].status,"unredeemed_copy");
+  rows=[{game:{id:"b"},redeemed:"false"}];
+  assert.equal((await invoke()).results[1].unredeemedCopies,null);
+});
+
+test("two-week activity joins matched titles only, supports recent ranking and distinguishes incomplete data",async()=>{
+  let data={total_count:3,games:[{appid:11,playtime_2weeks:35},{appid:10,playtime_2weeks:10},{appid:99,playtime_2weeks:99}]};
+  const send=(url,o)=>{
+    if(!url.includes("GetRecentlyPlayedGames"))return fake(url,o);
+    assert.equal(new URL(url).searchParams.get("key"),env.STEAM_API_KEY);
+    return Response.json({response:data});
+  };
+  const result=await call("steam_library",{recentOnly:true,limit:1},send);
+  assert.deepEqual([result.recentMinutes,result.matched,result.games[0].appId,result.nextOffset],[45,2,11,1]);
+  const stats=await call("library_stats",{},send);
+  assert.deepEqual([stats.recentGames,stats.recentMinutes,stats.mostPlayed2weeks[0].minutes2weeks],[2,45,35]);
+  data.total_count=4;
+  const partial=await call("steam_library",{},send);
+  assert.equal(partial.recentMinutes,null);
+  assert.equal(partial.games[0].minutes2weeks,null);
+  await assert.rejects(call("steam_library",{recentOnly:true},send),/unavailable/);
+  data={total_count:0};
+  assert.equal((await call("library_stats",{},send)).recentMinutes,0);
+});
+test("complete inline recent data needs no additional Steam request",async()=>{
+  let calls=0;
+  const stats=await call("library_stats",{},()=>{
+    calls++;
+    return Response.json({response:{games:[{appid:10,playtime_2weeks:45,playtime_forever:220}]}});
+  });
+  assert.equal(stats.recentMinutes,45);
+  assert.equal(calls,1);
+});
