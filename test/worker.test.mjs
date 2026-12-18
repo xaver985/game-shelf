@@ -1,4 +1,5 @@
 import {tokenProvider} from "../src/oauth.mjs";
+import {tools} from "../src/core.mjs";
 import {dealCache} from "../src/deal-cache.mjs";
 import {test} from "node:test";
 import assert from "node:assert/strict";
@@ -87,7 +88,8 @@ test("connection check requires a same-origin request and does not print secrets
   const store=await vault(env);
   await store.put("config",{STEAM_API_KEY:"secret-fixture"});
   const html=await (await post(origin)).text();
-  assert.equal(html.split("尚未配置").length-1,5);
+  assert.equal(html.split("尚未配置").length-1,6);
+  assert(html.includes("ITAD 限时免费"));
   assert(!html.includes("secret-fixture"));
 });
 
@@ -102,7 +104,7 @@ test("Access runtime context serves setup, matching only this host and audience"
   assert.equal((await worker.fetch(new Request("https://other.example/setup"),env,ctx)).status,401);
   const rpc=await worker.fetch(new Request(origin+"/mcp",{method:"POST",headers:{"Content-Type":"application/json"},
     body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/list"})}),env,ctx);
-  assert.equal((await rpc.json()).result.tools.length,14);
+  assert.equal((await rpc.json()).result.tools.length,tools.length);
 });
 test("client headers cannot manufacture an Access identity",async()=>{
   const env=config();
@@ -329,5 +331,27 @@ test("setup language switch persists through checks and OAuth without leaking fo
   const invalid=await site(new Request(origin+"/setup?lang=%3Cscript%3E"),env);
   assert.equal(invalid.headers.getSetCookie().length,1);
   assert(!((await invalid.text()).includes("<script>")));
+  env.db.close();
+});
+
+test("managed giveaways require Access and use the configured catalog key without OAuth",async t=>{
+  const env=config(),store=await vault(env),ctx={access:{aud:env.ACCESS_AUD}};
+  await store.put("config",{ITAD_API_KEY:"fixture-key"});
+  let calls=0;
+  t.mock.method(globalThis,"fetch",async(url,options)=>{
+    calls++;
+    assert.equal(new URL(url).pathname,"/giveaways/v1");
+    assert.equal(options.headers["ITAD-API-Key"],"fixture-key");
+    assert(!options.headers.Authorization);
+    return Response.json([]);
+  });
+  const invoke=context=>worker.fetch(new Request(origin+"/mcp",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/call",params:{name:"giveaways",arguments:{limit:1}}})}),env,context);
+  assert.equal((await invoke({})).status,401);
+  assert.equal(calls,0);
+  const response=await invoke(ctx);
+  const {result}=await response.json();
+  assert.deepEqual(JSON.parse(result.content[0].text).results,[]);
+  assert.equal(calls,1);
   env.db.close();
 });

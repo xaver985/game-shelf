@@ -121,17 +121,33 @@ export async function searchCatalog(query,limit,country,{api,send,uuid}) {
   return {query,country,steamSearchAvailable,...(alias?{alias,aliasUnavailable}:{}),results:results.slice(0,limit)};
 }
 
+// One copy lookup for the whole result set. Notes, tags and prices never
+// leave this function. Missing data cannot establish a zero count.
+async function pendingCopies(api,gameId){
+  try{
+    const copies=await api("/collection/copies/v1"),counts=new Map();
+    requireData(Array.isArray(copies));
+    for(const copy of copies){
+      requireData(typeof copy?.game?.id==="string"&&typeof copy.redeemed==="boolean");
+      const id=gameId(copy);
+      if(!copy.redeemed)counts.set(id,(counts.get(id)??0)+1);
+    }
+    return counts;
+  }catch{return null;}
+}
 export async function ownershipResults(candidates,{api,library,gameId}) {
   const [rows,collection] = await Promise.all([library(),api("/collection/games/v1")]);
   requireData(Array.isArray(collection));
   const owned = new Set(rows.map(g=>g.appId));
   const saved = new Set(collection.map(gameId));
+  const pending=candidates.some(g=>g.id)?await pendingCopies(api,gameId):null;
   return candidates.map(g=>{
     const ids = g.appIds??[g.appId];
     const inSteam = ids.length ? ids.some(n=>owned.has(n)) : null;
     const inCollection = g.id ? saved.has(g.id) : null;
+    const unredeemedCopies=g.id&&pending?(pending.get(g.id)??0):null;
     const status = inSteam ? "steam_library" : inCollection ? "itad_collection" :
-      inSteam===null || inCollection===null ? "unmapped" : "not_listed";
-    return {...g,inSteam,inCollection,status};
+      unredeemedCopies>0 ? "unredeemed_copy" : inSteam===null || inCollection===null ? "unmapped" : "not_listed";
+    return {...g,inSteam,inCollection,status,unredeemedCopies};
   });
 }

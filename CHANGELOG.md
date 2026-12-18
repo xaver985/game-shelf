@@ -1,3 +1,14 @@
+# GameShelf MCP 1.3.0
+
+- Find current giveaways with `giveaways`. Check the original link for eligibility, regional restrictions and the deadline.
+- Check subscription listings and individual store lows in `game_details`. Batch store lows in `steam_prices` with `includeStoreLows`.
+- Filter offers by seller, activation platform and time left before comparing prices.
+- Check for unredeemed copies alongside ownership and see two weeks of recent Steam activity in your library and stats.
+- Choose how `budget_picks` spends your budget. The default maximizes the game count. Alternatives prioritize discount, historical low or expiry.
+- Reuse public game metadata for up to one hour. This release also centralizes setup translations and versioning, checks provider responses and extends diagnostics and live smoke tests.
+
+Refresh your MCP client's tools to discover all 15 read-only tools. The existing D1 schema, vault key and OAuth permissions still work. No new runtime dependencies.
+
 # GameShelf MCP 1.2.1
 
 - `price_history` sends the ITAD `since` parameter in whole UTC seconds to avoid HTTP 400. Results still use the exact requested window. An upstream error stays visible instead of being counted as an empty history.

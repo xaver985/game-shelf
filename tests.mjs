@@ -1,4 +1,4 @@
-import {rpc,run} from "./src/core.mjs";
+import {rpc,run,tools} from "./src/core.mjs";
 import worker from "./src/worker.mjs";
 async function tests(){
  let count=0;
@@ -12,7 +12,7 @@ async function tests(){
    if(url.endsWith("/waitlist/games/v1"))return ok([{id:"a"},{id:"b"},{id:"c"}]);
    if(url.endsWith("/collection/games/v1"))return ok([{game:{id:"a"}}]);
    if(url.endsWith("/lookup/id/shop/61/v1"))return ok({"app/10":"b"});
-   if(url.includes("/games/prices/v3?country=CN"))return ok([{id:"b",deals:[deal]}]);
+   if(url.includes("/games/prices/v3?country=CN"))return ok(JSON.parse(opt.body).includes("b")?[{id:"b",deals:[deal]}]:[]);
    throw Error("Unexpected URL");
  }
  const q=(method,params={})=>({jsonrpc:"2.0",id:1,method,params});
@@ -28,7 +28,7 @@ async function tests(){
  expect((await invoke("collection")).games.length===1,"collection");
  const prices=await invoke("steam_prices",{appIds:[10,10,11],country:"cn"});
  expect(prices.results.length===2&&prices.results[1].prices===null,"missing Steam ID");
- expect((await rpc(q("tools/list"),env,fake)).result.tools.length===14,"discover");
+ expect((await rpc(q("tools/list"),env,fake)).result.tools.length===tools.length,"discover");
  expect((await rpc(q("initialize"),env,fake)).result.serverInfo.name==="gameshelf-mcp","init");
  expect(await rpc({jsonrpc:"2.0",method:"notifications/initialized"},env,fake)===null,"notification");
  for(const args of [{limit:0},{minCut:101},{country:"US&x"},{offset:-1},{token:"a"}]){

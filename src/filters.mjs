@@ -63,14 +63,14 @@ function matches(m,a) {
 
 // Only inspect the requested window. nextOffset always advances past every
 // inspected candidate, even when none pass the metadata filters.
-export async function filterOffers(candidates,a,api) {
+export async function filterOffers(candidates,a,info) {
   const results=[];
   let unavailable=0;
   for(let i=0;i<candidates.length;i+=2){
     const pair=await Promise.all(candidates.slice(i,i+2).map(async item=>{
       let g;
       try {
-        g=await api("/games/info/v2?id="+encodeURIComponent(item.id),undefined,true);
+        g=await info(item.id);
       } catch(e) {
         if(e.message!=="ITAD HTTP 404")throw e;
       }

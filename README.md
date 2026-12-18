@@ -4,11 +4,13 @@
 
 GameShelf is a self-hosted MCP server for Steam and [IsThereAnyDeal](https://isthereanydeal.com/) (ITAD). Before you buy a game on sale, you can ask your MCP client whether you already own it, how today's price compares with past sales and what else on your wishlists fits your budget.
 
-Each instance serves one person. All 14 tools are read-only. They can't place orders or change your lists.
+Each instance serves one person. All 15 tools are read-only. They can't place orders or change your lists.
 
 ## Questions to try
 
 - Do I already own Stardew Valley? If several editions match, show me the Steam and ITAD records for each.
+- Which games can I claim for free before tomorrow? Include the claim links and any eligibility notes.
+- Which games did I play most over the last two weeks?
 - How does today's US price for Portal 2 compare with the lowest price in the past three months?
 - I have $30 to spend across both wishlists. Which RPGs can I get if I stick to base games with at least 85% positive Steam reviews?
 - How many games in my Steam library have less than two hours of playtime? How many have exactly zero minutes?
@@ -33,7 +35,7 @@ Your MCP client and ITAD use separate callback URLs. Replace `YOUR-HOST` with yo
 | The `https://YOUR-HOST/itad/callback` URL shown on the setup page | Your ITAD application's callback settings |
 | `https://YOUR-HOST/mcp` | The MCP server address in ChatGPT or your other client |
 
-**Upgrading an existing Worker?** Follow the [deployment and upgrade guide](ACCESS.md). Version 1.2.1 uses your existing D1 database, `VAULT_KEY` and ITAD permissions. Back up the key separately. Replacing it will leave you unable to decrypt your saved settings.
+**Upgrading an existing Worker?** Follow the [deployment and upgrade guide](ACCESS.md). Version 1.3.0 uses your existing D1 database, `VAULT_KEY` and ITAD permissions. Back up the key separately. Replacing it will leave you unable to decrypt your saved settings.
 
 ### Local setup
 
@@ -41,7 +43,7 @@ Use Node.js 22.13 or later. Extract the source into a private directory and open
 
 | What you want to do | What to configure |
 | --- | --- |
-| Search titles, check reviews and look up current or past prices | [Register an ITAD app](https://isthereanydeal.com/apps/) and set `ITAD_API_KEY` |
+| Search titles, check giveaways, subscriptions, reviews and prices | [Register an ITAD app](https://isthereanydeal.com/apps/) and set `ITAD_API_KEY` |
 | Read your Steam wishlist | Set `STEAM_ID64` to your 17-digit account ID and make your wishlist public |
 | Read your Steam library and playtime | Set `STEAM_ID64` and get a personal [`STEAM_API_KEY`](https://steamcommunity.com/dev/apikey) |
 | Read your ITAD Collection, categories and Waitlist | Set `ITAD_CLIENT_ID` and `ITAD_CLIENT_SECRET`, then sign in as described below |
@@ -62,15 +64,20 @@ You can ask questions in plain language. If you're calling tools directly, the e
 | --- | --- | --- |
 | `search_games` | `{"query":"Stardew Valley","country":"US","limit":5}` | Matching Steam and ITAD IDs and stores with current offers |
 | `check_ownership` | `{"query":"Portal 2"}` | Steam library and ITAD Collection matches for each candidate |
-| `game_details` | `{"appId":620,"country":"US"}` | Release information, reviews, offers and regional lows |
+| `game_details` | `{"appId":620,"country":"US"}` | Reviews, subscription services, current offers and store lows |
 | `steam_prices` | `{"appIds":[620,400],"countries":["CN","US"]}` | Regional offers for a batch of Steam games |
+| `giveaways` | `{"expiresWithinHours":24,"limit":10}` | Free offers ending within a day, with claim links and deadlines |
 | `price_history` | `{"appId":620,"country":"US","days":180,"shopId":61}` | Six months of Steam price ranges and price drops |
+
+`giveaways` lists active promotions from ITAD. It has no country selector. Check the store's eligibility rules and make sure the offer lets you keep the game. Omit `expiresWithinHours` to include offers without a known end date. Follow `nextOffset` even if filtering leaves a page empty.
+
+`game_details` shows which services list a game in `subscriptions`, along with any known leaving dates. Your own subscription status isn't checked. `storeLows` gives each store's lowest recorded price and date. Add `"includeStoreLows":true` to `steam_prices` for the same comparison across games. An empty list means ITAD returned no matches. A `null` value means the lookup was unavailable.
 
 For a quick comparison, `game_details` reports the three-month, one-year and all-time lows in `historyLow.m3`, `historyLow.y1` and `historyLow.all` when available. Use `price_history` for the timing and frequency of drops.
 
 Title searches put exact matches first and return five candidates by default, up to 20. Editions can share a name, so GameShelf uses IDs to match records. If you know the Steam App IDs, pass `{"appIds":[620,400]}` to `check_ownership` instead of a title. Both that tool and `steam_prices` accept up to 25 IDs.
 
-`not_listed` means neither source lists the game. `unmapped` means a cross-store ID is missing. An incomplete import can hide a purchase, and a manually added Collection entry doesn't guarantee an activated copy.
+`not_listed` means neither source lists the game. `unmapped` means a cross-store ID is missing. An incomplete import can hide a purchase, and a manually added Collection entry doesn't guarantee an activated copy. If `unredeemedCopies` is positive, check those copies before buying again. It counts only copies ITAD marks as unredeemed. If those copies are the only match, the status is `unredeemed_copy`. A missing game ID or failed lookup gives `null`.
 
 For `game_details` and `price_history`, supply either a Steam `appId` or an ITAD `gameId` (UUID). For `steam_prices`, use `country` for one market or `countries` for up to four.
 
@@ -88,7 +95,11 @@ For `game_details` and `price_history`, supply either a Steam `appId` or an ITAD
 
 The combined wishlist merges entries by ITAD ID and excludes known purchases from both libraries. The ITAD-only tool checks your Collection only. You can set `includeOwned` to `true` on either deals tool to see games you own.
 
+To see Steam keys sold by Fanatical that expire in the next two days, use `{"shops":["Fanatical"],"drm":["Steam"],"expiresWithinHours":48}`. This also works with `game_details` and `steam_prices`. Use `{"shops":["Steam"]}` for Steam’s own listings. A `drm` filter requires an explicit activation platform, which even a direct Steam offer can omit. Each list matches any exact name, ignoring case. Offers must meet all supplied filters before price comparison. A deadline filter requires a known future expiry. Only `shops` narrows the separate store history.
+
 Both `maxPrice` and `budget` require a currency. To fit as many games as possible into your budget, `budget_picks` takes the cheapest qualifying offer for each game and starts with the lowest prices. Ties follow the combined wishlist's ranking by historical low and discount. The default cap is five games, adjustable from 1 to 20.
+
+The default `strategy` is `count`. Use `discount` for the biggest percentage cuts first, `low` for games at or near their regional low, or `expiry` for the earliest known deadlines. These choices rank each game's cheapest qualifying offer and skip games you can no longer afford. Only `count` aims to maximize the number of games.
 
 If you get a `nextRequest`, use it as the arguments for your next call and combine the picks. It includes the money left to spend and the number of games you can still add. Check the activation platform, voucher terms and expiry before buying.
 
@@ -119,6 +130,8 @@ All three tools support review, genre and release date filters. For example, pas
 | `collection` | `{"categoryId":0}` | One category of your ITAD Collection. Omit the ID to browse all categories |
 | `collection_copies` | `{"shopId":61,"redeemed":true}` | Steam copies marked as redeemed. You can also filter by `gameId` |
 
+For the last two weeks, both library tools show total minutes (`recentMinutes`), the number of games played (`recentGames`) and the top five (`mostPlayed2weeks`). Use `{"recentOnly":true}` in `steam_library` to page through active games by `minutes2weeks`. Incomplete recent data gives `null` in normal results and an error for `recentOnly`.
+
 By default, your backlog includes games with less than two hours of recorded playtime, including zero. Unknown playtime is counted separately and left out of the backlog percentage. Set `backlogMinutes` to 1 to see just the zero-minute games. Playtime alone can't tell you whether you've finished a game. Steam queries don't request additional free games based on play history.
 
 An ITAD game can have several copies or no recorded copies. Copy results omit private notes and tags.
@@ -127,7 +140,7 @@ An ITAD game can have several copies or no recorded copies. Copy results omit pr
 
 **Can I search in Chinese?** Yes. For example, `星露谷物语` and `《星露谷物語》` both search for Stardew Valley. Both title tools handle Chinese title marks and full-width digits. For names on the [alias list](src/title-aliases.mjs), they can also send one English search to Steam and ITAD. `aliasMatch` marks an exact match on the English name. If the extra lookup fails, `aliasUnavailable` flags any results that came from the first search alone. If a translation isn't listed, try the original title or pass `{"appIds":[413150]}` to `check_ownership` for Stardew Valley. An empty search leaves ownership unknown.
 
-**Why do I see only ten tools?** In 1.2.1, `tools/list` should return 14. Check that your client connects to the updated server and refresh its tool list. The updated list can take a little time to appear. If it still shows ten tools, try `search_games` in a new conversation.
+**Why is `giveaways` missing?** Version 1.3.0 lists 15 tools. Check that your client connects to the updated server and refresh its tool list. Allow a little time for the change to appear.
 
 **Why is there another page when this one is empty?** `waitlist_deals` filters one page of your original list at a time. `wishlist_deals` ranks price matches first, then checks details like scores within each page. A call can check details for up to 20 games. If `nextOffset` has a value, use it as `offset` with the same filters. Stop when it returns `null`.
 
@@ -139,7 +152,8 @@ An ITAD game can have several copies or no recorded copies. Copy results omit pr
 - `priceMatches` counts price candidates, `inspected` counts those checked on the current page and `unavailable` counts missing details. When the final count is still unknown, `matched` is `null`.
 - Merged queries support 10,000 unique Steam IDs and 2,000 eligible wishlist games. Without metadata filters, `wishlist_deals` looks up at most six missing titles per page.
 - Each page reads the personal lists again. Confirmed ID mappings can be reused for six hours. Starting at `offset` zero fetches current prices. Later pages can reuse ranked offers for up to 60 seconds if the price filters and eligible IDs match. An earlier offer expiry ends that window. Results can move between pages as lists and prices change.
-- Local stdio caches data in memory. The managed Worker uses two encrypted D1 rows and invalidates them when you save settings. The legacy Worker has no persistent cache.
+- GameShelf can reuse public metadata for up to 128 games for one hour. Queries with `expiresWithinHours` always refresh prices. Subscription listings, per-store history and copy checks are fetched on demand.
+- Local stdio caches data in memory. The managed Worker uses three encrypted D1 rows and invalidates them when you save settings. The legacy Worker has no persistent cache.
 
 </details>
 
@@ -147,7 +161,7 @@ An ITAD game can have several copies or no recorded copies. Copy results omit pr
 <summary>Testing and local sign-in</summary>
 
 - `npm test` uses fixtures and needs no account or npm dependencies. The browser test needs Google Chrome (`google-chrome` on Linux).
-- `npm run smoke` checks a live Portal 2 offer. `npm run smoke -- --research` adds title search and price history. With all accounts configured, run `npm run smoke -- --research --steam --personal`. It reads full lists but prints only status. CI runs offline tests.
+- `npm run smoke` checks a live Portal 2 offer. `npm run smoke -- --research` also checks title search, giveaways, subscription listings, store lows and price history. With all accounts configured, run `npm run smoke -- --research --steam --personal`. It reads full lists but prints only status. CI runs offline tests.
 - `steamSearchAvailable: false` means the regional Steam search was unavailable. `storesAvailable: false` means the store lookup failed. Set `includeStores` to `false` in `search_games` to skip it.
 - Local login uses PKCE. When ITAD supplies a refresh token, GameShelf renews access on demand near expiry and retries once on a 401. Sign in again after a revoked grant or `invalid_grant`. For ITAD 403 errors, check the read permissions. If upgrading from 0.1.0, sign in again once.
 - If your ITAD app disallows loopback callbacks, you can set a valid `ITAD_ACCESS_TOKEN` in `.env`. That override disables automatic refresh. Remove it before running the login helper again.

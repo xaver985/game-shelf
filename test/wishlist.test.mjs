@@ -253,3 +253,70 @@ test("title filters keep games named DLC Quest or Demo Quest and recognize editi
   assert.deepEqual(individual.games.map(g=>g.title),titles.filter((_,i)=>i!==2));
   assert.deepEqual((await page({types:["demo"]})).games.map(g=>g.title),titles.slice(4,6));
 });
+
+test("shop, activation and time constraints precede cheapest selection without extra metadata calls",async t=>{
+  const now=Date.parse("2032-01-01T00:00:00Z");
+  t.mock.timers.enable({apis:["Date"],now});
+  const {data,call,calls}=fixture();
+  const shop={name:"Store"},drm=[{name:"Steam"}],expiry=new Date(now+3600000).toISOString();
+  const wanted={...offer,shop,drm,expiry};
+  const cheap={...wanted,price:{currency:"CNY",amount:1}};
+  data.wait=[1,2].map(n=>({id:id(n),title:"Game"}));
+  data.prices=keys=>keys.map(id=>({id,deals:[{...cheap,shop:{name:"Other"}},
+    {...cheap,drm:[],platforms:drm},{...cheap,expiry:null},wanted]}));
+  const args={shops:["STORE","Seller"],drm:["steam"],expiresWithinHours:1};
+  assert.equal((await call("wishlist_deals",args)).games[0].offers[0].amount,10);
+  assert.deepEqual((await call("waitlist_deals",args)).results[0].deals,[wanted]);
+  assert.equal((await call("budget_picks",{...args,currency:"CNY",budget:9})).games.length,0);
+  assert(!calls.some(c=>c.path.includes("/info/")));
+  await call("wishlist_deals",{shops:["Other"]});
+  assert.equal((await call("wishlist_deals",{shops:["Store"],drm:["GOG"],offset:1})).matched,0);
+  t.mock.timers.tick(3600000);
+  const result=await call("wishlist_deals",{...args,offset:1});
+  assert.deepEqual([result.matched,result.missingPrices],[0,0]);
+});
+
+test("budget priorities sort reproducibly and skip offers too costly for the remaining balance",async t=>{
+  const now=Date.parse("2032-01-01T00:00:00Z");
+  t.mock.timers.enable({apis:["Date"],now});
+  const {data,call}=fixture({size:4,count:4});
+  const money=amount=>({currency:"CNY",amount});
+  data.prices=keys=>keys.map(key=>{
+    const n=Number(key.slice(-1));
+    return {id:key,historyLow:{all:money(n===3?6:1)},deals:[{
+      cut:[0,10,90,60,30][n],price:money([0,2,8,6,4][n]),expiry:n===4?new Date(now+5000).toISOString():null
+    }]};
+  });
+  for(const [strategy,list] of [["count",[1,4]],["low",[3,1]],["expiry",[4,1]],["discount",[2,1]]]){
+    const result=await call("budget_picks",{currency:"CNY",strategy,budget:10});
+    assert.deepEqual(result.games.map(g=>g.id),list.map(id));
+    assert.equal(result.strategy,strategy);
+    assert(result.remaining>=0);
+  }
+});
+test("a smaller follow-up budget cannot shift a discount cursor or hide later cheap matches",async()=>{
+  const {data,call}=fixture({size:23,count:23});
+  data.info=key=>({title:"Title",type:key===id(1)||key===id(23)?"game":"dlc"});
+  data.prices=keys=>keys.map(key=>({id:key,deals:[{...offer,cut:100-Number(key.slice(-2)),
+    price:{currency:"CNY",amount:key===id(23)?2:8}}]}));
+  const first=await call("budget_picks",{currency:"CNY",budget:10,maxGames:2,gamesOnly:true,strategy:"discount"});
+  assert.deepEqual(first.games.map(g=>g.id),[id(1)]);
+  assert.equal(first.nextRequest.strategy,"discount");
+  assert.equal(first.nextRequest.budget,2);
+  const last=await call("budget_picks",first.nextRequest);
+  assert.deepEqual(last.games.map(g=>g.id),[id(23)]);
+  assert.equal(last.nextRequest,null);
+  assert.equal(last.remaining,0);
+});
+test("metadata pages share details without caching ownership or current prices",async()=>{
+  const {data,call,calls}=fixture();
+  data.info=()=>({title:"Title",type:"game"});
+  await call("wishlist_deals",{gamesOnly:true});
+  data.collection=[{id:id(1)}];
+  const page=await call("waitlist_deals",{gamesOnly:true});
+  assert.equal(page.total,0);
+  assert.equal((await call("wishlist_deals",{gamesOnly:true})).excludedOwned,1);
+  await call("game_details",{gameId:id(2)});
+  assert.equal(calls.filter(c=>c.path.includes("/info/")).length,2);
+  assert.equal(calls.filter(c=>c.path.includes("/prices/")).length,3);
+});
