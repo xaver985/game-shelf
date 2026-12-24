@@ -35,7 +35,7 @@ MCP 客户端和 ITAD 应用各有一个回调地址。下表以 `games.example.
 | 配置页显示的 `https://games.example.org/itad/callback` | ITAD 应用的回调地址 |
 | `https://games.example.org/mcp` | ChatGPT 或其他 MCP 客户端的服务器地址 |
 
-已有实例请参阅[部署与升级说明](ACCESS.md)。升级到 1.3.1 可以沿用原 D1、`VAULT_KEY` 和 ITAD 授权范围。请单独备份原密钥，换一把新密钥会导致旧数据无法解密。
+已有实例请参阅[部署与升级说明](ACCESS.md)。升级到 1.4.0 可以沿用原 D1、`VAULT_KEY` 和 ITAD 授权范围。请单独备份原密钥，换一把新密钥会导致旧数据无法解密。
 
 ### 在电脑上运行
 
@@ -141,7 +141,7 @@ MCP 客户端和 ITAD 应用各有一个回调地址。下表以 `games.example.
 
 **可以用中文名查游戏吗？** 可以。比如输入“星露谷物语”或“《星露谷物語》”都能查找 Stardew Valley。名称搜索和查重会处理书名号与全角数字。对于[译名表](src/title-aliases.mjs)收录的名称，必要时还会向 Steam 和 ITAD 补查一次英文名。`aliasMatch` 表示英文名完全匹配。若补查失败，已有结果会标记 `aliasUnavailable`。未收录的译名仍可尝试原名或 Steam App ID。例如，用 `check_ownership` 查询 `{"appIds":[413150]}` 就能直接核对《星露谷物语》的记录。搜索为空不能证明没有买过。
 
-**为什么看不到 `giveaways`？** 1.3.1 的 `tools/list` 应返回 15 个工具。先确认客户端连到升级后的服务，再刷新工具列表。刷新后可能要等一会儿。
+**为什么看不到 `giveaways`？** 1.4.0 的 `tools/list` 应返回 15 个工具。先确认客户端连到升级后的服务，再刷新工具列表。刷新后可能要等一会儿。
 
 **为什么这一页为空，却还有下一页？** `waitlist_deals` 先取一页再筛选。`wishlist_deals` 先把符合价格条件的游戏排序，再逐页检查评分等详情。每次最多检查 20 款的详情。只要 `nextOffset` 不是 `null`，就可以把它作为下一次的 `offset`，其余筛选条件保持不变。翻阅 `wishlist_deals` 时建议同时传回 `snapshotId`。如果收到 `restartRequired`，请去掉 `offset` 和 `snapshotId` 重新查询。旧客户端仍可只传 `offset`，但这样无法检查翻页期间清单是否发生变化。
 
@@ -155,6 +155,21 @@ MCP 客户端和 ITAD 应用各有一个回调地址。下表以 `games.example.
 - 每次翻页都会重读个人列表。已确认的 ID 对应关系可复用 6 小时。`offset` 为 0 时重新查价，后续页在价格条件和候选游戏不变时最多复用 60 秒，报价提前过期则缓存随之失效。列表或报价变化可能影响排序。
 - 游戏公开资料最多缓存 128 款，有效期一小时。指定 `expiresWithinHours` 时每次都会重新查价。订阅服务、各店史低和副本状态均按需查询。
 - 本地缓存保存在进程内存里。托管 Worker 在 D1 中加密保存三条缓存记录，重新保存配置后失效。旧版静态令牌 Worker 不保留跨请求缓存。
+
+</details>
+
+<details>
+<summary>查询慢时，怎样查看耗时和缓存情况？</summary>
+
+从 1.4.0 开始，跨区比价最多同时查询两个地区。请求各店史低时，每个地区的现价和史低也会同时查询。愿望单批量查询和游戏详情筛选各自最多并发两项，完成一项就补上下一项。返回顺序不受请求快慢影响。
+
+配置好 ITAD API 密钥后，运行 `npm run smoke -- --metrics` 即可查看一次查价的统计。下方其他检查命令也能加上 `--metrics`。如果 MCP 客户端能显示响应元数据，无论工具调用成功还是失败，都可以在 `result._meta["gameshelf/performance"]` 中看到这些数字。
+
+- `elapsedMs` 是工具处理耗时，包含等待上游响应的时间。`requests` 统计向 Steam 和 ITAD 发出的数据请求，重试也算在内。`failedRequests` 记录网络失败和非 2xx 响应次数，`retries` 记录遇到 401 后的重试次数。重试成功时，结果正常也可能看到一次失败记录。授权令牌交换和存储操作不计入请求数。
+- `mappingHits` 和 `mappingMisses` 按 Steam ID 统计缓存命中与未命中次数。`infoHits` 和 `infoMisses` 按游戏详情统计。`priceHits` 和 `priceMisses` 按整份报价排序结果统计。查询首页或指定临期时限时会直接查价，这两项都记为零。
+- `cacheReadErrors`、`cacheWriteErrors` 分别记录缓存读写失败次数，`cacheOversize` 记录因数据过大而跳过的写入次数。
+
+每次调用单独统计。统计中不含游戏名、账号或游戏 ID、搜索词、网址及密钥。GameShelf 不保存统计历史，也不向第三方发送这些数字。
 
 </details>
 

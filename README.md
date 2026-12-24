@@ -35,7 +35,7 @@ Your MCP client and ITAD use separate callback URLs. Replace `YOUR-HOST` with yo
 | The `https://YOUR-HOST/itad/callback` URL shown on the setup page | Your ITAD application's callback settings |
 | `https://YOUR-HOST/mcp` | The MCP server address in ChatGPT or your other client |
 
-**Upgrading an existing Worker?** Follow the [deployment and upgrade guide](ACCESS.md). Version 1.3.1 uses your existing D1 database, `VAULT_KEY` and ITAD permissions. Back up the key separately. Replacing it will leave you unable to decrypt your saved settings.
+**Upgrading an existing Worker?** Follow the [deployment and upgrade guide](ACCESS.md). Version 1.4.0 uses your existing D1 database, `VAULT_KEY` and ITAD permissions. Back up the key separately. Replacing it will leave you unable to decrypt your saved settings.
 
 ### Local setup
 
@@ -142,7 +142,7 @@ An ITAD game can have several copies or no recorded copies. Copy results omit pr
 
 **Can I search in Chinese?** Yes. For example, `星露谷物语` and `《星露谷物語》` both search for Stardew Valley. Both title tools handle Chinese title marks and full-width digits. For names on the [alias list](src/title-aliases.mjs), they can also send one English search to Steam and ITAD. `aliasMatch` marks an exact match on the English name. If the extra lookup fails, `aliasUnavailable` flags any results that came from the first search alone. If a translation isn't listed, try the original title or pass `{"appIds":[413150]}` to `check_ownership` for Stardew Valley. An empty search leaves ownership unknown.
 
-**Why is `giveaways` missing?** Version 1.3.1 lists 15 tools. Check that your client connects to the updated server and refresh its tool list. Allow a little time for the change to appear.
+**Why is `giveaways` missing?** Version 1.4.0 lists 15 tools. Check that your client connects to the updated server and refresh its tool list. Allow a little time for the change to appear.
 
 **Why is there another page when this one is empty?** `waitlist_deals` filters one page of your original list at a time. `wishlist_deals` ranks price matches first, then checks details like scores within each page. A call can check details for up to 20 games. If `nextOffset` has a value, use it as `offset` with the same filters. Stop when it returns `null`. For `wishlist_deals`, also pass the returned `snapshotId`. If `restartRequired` is true, start over without `offset` or `snapshotId`. Older clients can still use `offset` alone, but then changes between pages may go undetected.
 
@@ -156,6 +156,21 @@ An ITAD game can have several copies or no recorded copies. Copy results omit pr
 - Each page reads the personal lists again. Confirmed ID mappings can be reused for six hours. Starting at `offset` zero fetches current prices. Later pages can reuse ranked offers for up to 60 seconds if the price filters and eligible IDs match. An earlier offer expiry ends that window. Results can move between pages as lists and prices change.
 - GameShelf can reuse public metadata for up to 128 games for one hour. Queries with `expiresWithinHours` always refresh prices. Subscription listings, per-store history and copy checks are fetched on demand.
 - Local stdio caches data in memory. The managed Worker uses three encrypted D1 rows and invalidates them when you save settings. The legacy Worker has no persistent cache.
+
+</details>
+
+<details>
+<summary>How can I tell why a call is slow?</summary>
+
+GameShelf 1.4.0 can look up two markets at a time. If you request store lows, it fetches them alongside current prices. Wishlist batches and detail checks also run two at a time. Each new request starts as soon as a slot is free, and the results keep their original order.
+
+For a quick check, run `npm run smoke -- --metrics` with your ITAD API key. Add `--metrics` to any of the smoke checks below to see the same counters. MCP clients that expose response metadata can read them at `result._meta["gameshelf/performance"]` on successful and failed tool calls.
+
+- `elapsedMs` measures time in the tool, including waits for providers. `requests` counts Steam and ITAD data requests, including retries. `failedRequests` counts network failures and non-2xx responses. `retries` counts repeat requests after a 401. A retry can succeed, so a failed attempt can appear alongside a valid result. OAuth exchanges and storage operations are outside the request count.
+- `mappingHits` and `mappingMisses` count Steam IDs. `infoHits` and `infoMisses` count game details. `priceHits` and `priceMisses` count attempts to reuse a ranked price list. A fresh first page or a relative deadline filter skips that check.
+- `cacheReadErrors`, `cacheWriteErrors` and `cacheOversize` distinguish storage failures from entries skipped because of size.
+
+Counters start at zero for each call. They contain no titles, IDs, queries, URLs or credentials. GameShelf saves no performance history and sends no metrics to third parties.
 
 </details>
 

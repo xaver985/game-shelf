@@ -1,4 +1,5 @@
 import {uuid} from "./values.mjs";
+import {lookup} from "./itad.mjs";
 import {titleTerms} from "./title-aliases.mjs";
 
 // Compare names only for ranking. Cross-store joins and ownership use IDs.
@@ -68,15 +69,11 @@ export async function searchCatalog(query,limit,country,{api,send}) {
 
   // A localized Steam hit may be absent from ITAD's title results. Include
   // its mapped game in the reverse lookup to check every linked Steam app.
-  const keys = [...new Set(steam.map(g=>"app/"+g.id))];
-  const forward = keys.length ? await api("/lookup/id/shop/61/v1",keys) : {};
-  requireData(object(forward));
-  const linked = new Map();
+  const invalid=new Set();
+  const linked=await lookup([...new Set(steam.map(g=>g.id))],api,{invalid});
   for(const [i,item] of steam.entries()){
-    const value=forward["app/"+item.id];
-    if(!uuid(value))continue;
-    const id=value.toLowerCase();
-    linked.set(item.id,id);
+    const id=linked.get(item.id);
+    if(!id)continue;
     if(!byId.has(id)){
       const hit={id,title:item.name,type:item.type==="app"?null:item.type,appIds:[],sources:[]};
       byId.set(id,hit);
@@ -103,7 +100,7 @@ export async function searchCatalog(query,limit,country,{api,send}) {
     const key = id??("steam/"+item.id);
     const g = byId.get(key) ?? byApp.get(item.id) ??
       {id,title:item.name,type:item.type==="app"?null:item.type,appIds:[],sources:[]};
-    if(!g.id&&forward["app/"+item.id]!=null)g.mappingInvalid=true;
+    if(!g.id&&invalid.has(item.id))g.mappingInvalid=true;
     if (!g.appIds.includes(item.id)) g.appIds.push(item.id);
     if (!g.sources.includes("Steam")) g.sources.push("Steam");
     if (g.title!==item.name && (!g.steamTitle || normalized(item.name)===exact)) g.steamTitle=item.name;

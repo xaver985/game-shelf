@@ -287,11 +287,13 @@ test("managed MCP pages reuse encrypted prices and mappings until configuration 
     }
     throw Error("unexpected call");
   });
+  const metrics=[];
   const page=async offset=>{
     const response=await worker.fetch(new Request(origin+"/mcp",{method:"POST",headers:{"Content-Type":"application/json"},
       body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/call",params:{name:"wishlist_deals",arguments:{offset,limit:1}}})}),env,ctx);
     const {result}=await response.json();
     assert(!result.isError);
+    metrics.push(result._meta["gameshelf/performance"]);
     return JSON.parse(result.content[0].text);
   };
   const first=await page(0);
@@ -302,6 +304,11 @@ test("managed MCP pages reuse encrypted prices and mappings until configuration 
   assert.equal(save.status,303);
   await page(1);
   assert.deepEqual([checks,lookups,prices],[3,2,2]);
+  assert.deepEqual(metrics.map(s=>[s.requests,s.mappingHits,s.mappingMisses,s.priceHits,s.priceMisses]),[
+    [6,0,2,0,0], // first page always refreshes
+    [4,2,0,1,0], // both accounts are still checked
+    [6,0,2,0,1]  // configuration change
+  ]);
   env.db.close();
 });
 

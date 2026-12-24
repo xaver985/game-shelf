@@ -6,18 +6,19 @@ export function dealCache(store, revision = "") {
   const memory = store ? null : new Map();
   const invalid=new Set();
   return {
-    async read(slot) {
+    async read(slot, stats) {
       const key = "deals:v1:" + slot;
       if(invalid.has(key))return null;
       try {
         const entry = store ? await store.get(key) : memory.get(key);
         if (entry?.revision === revision && entry.expires > Date.now()) return entry;
       } catch {
+        if(stats)stats.cacheReadErrors++;
         // A cache miss must never bypass live ownership checks.
       }
       return null;
     },
-    async write(slot, value, expires) {
+    async write(slot, value, expires, stats) {
       const key = "deals:v1:" + slot;
       if(memory&&slot==="info"){
         // Merge overlapping stdio calls without an extra database read.
@@ -28,13 +29,16 @@ export function dealCache(store, revision = "") {
         expires=value.at(-1)[1].expires;
       }
       const entry = {revision, expires, value};
+      let oversize=false;
       try {
         // Leave space for the IV, GCM tag and base64 within D1's 2 MB row limit.
-        if (new TextEncoder().encode(JSON.stringify(entry)).length > 1_250_000) throw Error("Cache entry too large");
+        oversize=new TextEncoder().encode(JSON.stringify(entry)).length>1_250_000;
+        if(oversize)throw Error("Cache entry too large");
         if (store) await store.put(key, entry, expires);
         else memory.set(key, entry);
         invalid.delete(key);
       } catch {
+        if(stats)stats[oversize?"cacheOversize":"cacheWriteErrors"]++;
         // A failed refresh must not revive the preceding price order.
         if(slot==="prices"){
           invalid.add(key);
@@ -47,17 +51,18 @@ export function dealCache(store, revision = "") {
 
 // Cache only public catalog fields, never current offers, subscriptions or
 // personal lists. Load and flush once per tool call, including filtered pages.
-export function gameInfo(api,cache){
+export function gameInfo(api,cache,stats){
   let loading,dirty=false;
   const pending=new Map();
   async function load(){
-    const saved=await cache?.read("info");
+    const saved=await cache?.read("info",stats);
     const entries=Array.isArray(saved?.value)?saved.value:[];
     return new Map(entries.filter(entry=>Array.isArray(entry)&&entry[1]?.expires>Date.now()));
   }
   async function fetchInfo(id){
     const records=await (loading??=load());
     const cached=records.get(id);
+    if(cache&&stats)stats[cached?"infoHits":"infoMisses"]++;
     if(cached)return cached.data;
     const g=await api("/games/info/v2?id="+encodeURIComponent(id),undefined,true);
     if(typeof g?.title!=="string"||!g.title.trim()||(g.id!=null&&(typeof g.id!=="string"||g.id.toLowerCase()!==id)))
@@ -82,7 +87,7 @@ export function gameInfo(api,cache){
     async flush(){
       if(!dirty||!cache)return;
       const entries=[...await loading].slice(-128);
-      await cache.write("info",entries,entries.at(-1)[1].expires);
+      await cache.write("info",entries,entries.at(-1)[1].expires,stats);
     }
   };
 }

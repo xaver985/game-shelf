@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {research} from "../src/deals.mjs";
+import {wishlist} from "../src/wishlist.mjs";
 import {run} from "../src/core.mjs";
 import {boundedText} from "../src/body.mjs";
 
@@ -20,7 +20,7 @@ const deps={
     {...deal(1),expiry:"2000-01-01T00:00:00Z"},deal(22),deal(key===id(1)?10:11),deal(2,"USD",95)
   ]}]))
 };
-const get=opts=>research("wishlist_deals",{...a,...opts},deps);
+const get=opts=>wishlist("wishlist_deals",{...a,...opts},deps);
 test("dedupe, library-only mapping, collection exclusion, unmapped and stable paging",async()=>{
   const r=await get({limit:1});
   assert.deepEqual([r.merged,r.excludedOwned,r.unmapped,r.matched,r.nextOffset],[6,2,1,4,1]);

@@ -1,8 +1,11 @@
 // Explicit manual integration check. Do not print personal data or provider errors.
 import {run,providerRoute} from "./src/core.mjs";
 import {tokenProvider} from "./src/oauth.mjs";
+import {dealCache} from "./src/deal-cache.mjs";
 import {localStore} from "./src/local-store.mjs";
 const env={STEAM_ID64:process.env.STEAM_ID64,STEAM_API_KEY:process.env.STEAM_API_KEY,ITAD_API_KEY:process.env.ITAD_API_KEY,ITAD_ACCESS_TOKEN:process.env.ITAD_ACCESS_TOKEN};
+const showMetrics=process.argv.includes("--metrics");
+if(showMetrics)env.dealCache=dealCache();
 if(!env.ITAD_ACCESS_TOKEN)env.getAccess=tokenProvider(process.env,localStore());
 // An empty live page can establish connectivity, but cannot exercise a filter.
 function sample(rows,validate=()=>true){
@@ -10,8 +13,9 @@ function sample(rows,validate=()=>true){
   return rows.length?rows.every(validate):null;
 }
 async function check(name,args,validate){
+  const metrics=showMetrics?{}:undefined;
   try {
-    const valid=validate(await run(name,args,env));
+    const valid=validate(await run(name,args,env,fetch,metrics));
     if(valid===null){console.log(name,"NO SAMPLE");return;}
     if(!valid){
       console.error(name,"FAILED: unexpected or incomplete result");
@@ -22,6 +26,8 @@ async function check(name,args,validate){
   } catch(e){
     console.error(name,"FAILED",providerRoute(e)??"",/^ITAD HTTP \d{3}$/.test(e.message)?e.message:"Check credentials, login, network and response format.");
     process.exitCode=1;
+  } finally {
+    if(metrics)console.log(name,"metrics",JSON.stringify(metrics));
   }
 }
 await check("steam_prices",{appIds:[620],country:"CN"},r=>!!r.results[0].prices?.deals?.length);

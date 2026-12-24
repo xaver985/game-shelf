@@ -1,4 +1,5 @@
 // Shared validation for ITAD responses. Never infer a date in the host timezone.
+export function check(ok,message="Invalid arguments"){if(!ok)throw Error(message);}
 export const uuid=x=>typeof x==="string"&&/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(x);
 export const money=m=>Number.isFinite(m?.amount)&&m.amount>=0&&typeof m.currency==="string"&&/^[A-Z]{3}$/.test(m.currency);
 export const validCut=n=>Number.isInteger(n)&&n>=0&&n<=100;

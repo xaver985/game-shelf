@@ -39,7 +39,7 @@ function fixture({size=2,count=2,cache=dealCache()}={}) {
     throw Error("Unexpected API");
   }
   const call=(name,args={})=>run(name,args,env,send);
-  return {data,calls,env,call,page:args=>call("wishlist_deals",args),peak:()=>peak};
+  return {data,calls,env,send,call,page:args=>call("wishlist_deals",args),peak:()=>peak};
 }
 
 test("both wishlist tools reject bad or expired offers before counting missing prices",async()=>{
@@ -439,4 +439,18 @@ test("seller and DRM cache keys ignore case, whitespace, Unicode width, duplicat
   const next=await page({limit:1,offset:1,snapshotId:first.snapshotId,shops:["other"," STORE ","store"],drm:["Steam","steam"]});
   assert.equal(next.games[0].id,id(2));
   assert.equal(calls.filter(c=>c.path.includes("prices")).length,1);
+});
+
+test("maximum wishlist leaves room for both private retries before scheduling metadata",async()=>{
+  const {data,env,send,calls}=fixture({size:10000,count:2000});
+  data.info=()=>({title:"Base",type:"game"});
+  env.getAccess=async rejected=>rejected?"fresh":"old";
+  const stats={};
+  const r=await run("wishlist_deals",{gamesOnly:true,limit:50},env,(url,options)=>{
+    if(options.headers?.Authorization==="Bearer old")return new Response(null,{status:401});
+    return send(url,options);
+  },stats);
+  assert.deepEqual([stats.requests,stats.failedRequests,stats.retries],[43,2,2]);
+  assert.equal(calls.filter(c=>c.path.includes("/info/")).length,7);
+  assert.deepEqual([r.inspected,r.nextOffset,r.games.length],[7,7,7]);
 });

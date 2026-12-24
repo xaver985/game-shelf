@@ -55,3 +55,21 @@ test("both tool tables cover the entire public API with valid JSON argument name
     }
   }
 });
+
+test("local smoke prints only status by default and numeric counters with --metrics",()=>{
+  const script=`
+    globalThis.fetch=async url=>Response.json(url.includes("lookup")?{"app/620":"aaaa0000-0000-4000-8000-000000000001"}:
+      [{id:"aaaa0000-0000-4000-8000-000000000001",deals:[{price:{amount:1,currency:"CNY"},cut:50,url:"private-url"}]}]);
+    await import("./smoke.mjs");
+  `;
+  for(const metrics of [false,true]){
+    const child=spawnSync(process.execPath,["--input-type=module","-e",script,"--","smoke",...(metrics?["--metrics"]:[])],
+      {env:{ITAD_API_KEY:"private-key",ITAD_ACCESS_TOKEN:"private-token"},encoding:"utf8",timeout:10000});
+    assert.equal(child.status,0,child.stderr);
+    const lines=child.stdout.trim().split("\n");
+    assert.equal(lines[0],"steam_prices OK");
+    assert.equal(lines.length,metrics?2:1);
+    if(metrics)assert.equal(JSON.parse(lines[1].split(" metrics ")[1]).requests,2);
+    assert(!/private/.test(child.stdout+child.stderr));
+  }
+});

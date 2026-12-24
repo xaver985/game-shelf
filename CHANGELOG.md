@@ -1,3 +1,12 @@
+# GameShelf MCP 1.4.0
+
+- Compare up to two markets at once. Wishlist batches and metadata checks can start the next request as soon as either slot is free. Result order and pagination stay stable.
+- Parallel ITAD list reads share an access token lookup and a single refresh when the same token is rejected. Retries still count toward the wishlist request budget.
+- Inspect per-call timing, request attempts, retries and cache use in `result._meta["gameshelf/performance"]` or with `npm run smoke -- --metrics`. GameShelf stores no performance history and includes no game or account identifiers in the counters.
+- Separated tool definitions, the ITAD client, request scheduling and wishlist processing. The 15 read-only tools retain their names and input schemas.
+
+Existing D1 data, vault keys and OAuth permissions carry over. No new dependencies or setup steps are required.
+
 # GameShelf MCP 1.3.1
 
 - Budget plans check that the ranked offers still match between pages. Use `nextRequest` unchanged. If `restartRequired` is true, discard earlier picks and start again with the original budget. Combined wishlists can also pass `snapshotId` with `nextOffset`.

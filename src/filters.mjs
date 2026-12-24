@@ -1,3 +1,4 @@
+import {mapTwo} from "./requests.mjs";
 import {normalize,InvalidGameInfo,ProviderError} from "./values.mjs";
 
 const toggle = {type:"boolean"};
@@ -65,26 +66,22 @@ function matches(m,a) {
 // Only inspect the requested window. nextOffset always advances past every
 // inspected candidate, even when none pass the metadata filters.
 export async function filterOffers(candidates,a,info) {
-  const results=[];
   let unavailable=0;
-  for(let i=0;i<candidates.length;i+=2){
-    const pair=await Promise.all(candidates.slice(i,i+2).map(async item=>{
-      let g;
-      try {
-        g=await info(item.id);
-      } catch(e) {
-        if(!(e instanceof InvalidGameInfo||e instanceof ProviderError&&e.status===404))throw e;
-      }
-      if(!g||typeof g.title!=="string"||!g.title.trim()){
-        unavailable++;
-        return null;
-      }
-      const m=describe(g,a.scoreSource??"Steam");
-      if(!matches(m,a))return null;
-      return {...item,title:g.title,type:m.type,releaseYear:m.releaseYear,score:m.score,
-        scoreSource:m.scoreSource,tags:m.tags.slice(0,20)};
-    }));
-    results.push(...pair.filter(Boolean));
-  }
-  return {results,unavailable};
+  const results=await mapTwo(candidates,async item=>{
+    let g;
+    try {
+      g=await info(item.id);
+    } catch(e) {
+      if(!(e instanceof InvalidGameInfo||e instanceof ProviderError&&e.status===404))throw e;
+    }
+    if(!g||typeof g.title!=="string"||!g.title.trim()){
+      unavailable++;
+      return null;
+    }
+    const m=describe(g,a.scoreSource??"Steam");
+    if(!matches(m,a))return null;
+    return {...item,title:g.title,type:m.type,releaseYear:m.releaseYear,score:m.score,
+      scoreSource:m.scoreSource,tags:m.tags.slice(0,20)};
+  });
+  return {results:results.filter(Boolean),unavailable};
 }
