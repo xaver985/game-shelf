@@ -385,3 +385,67 @@ test("connection checks skip playtime and duplicate list requests, and identify 
   assert(html.includes("Connected, no offers found"));
   assert(!html.includes("fake"));
 });
+
+for(const outcome of ["success","exchange failure","write failure","rate limited"]){
+  test("two private 401s share one exchange and release the D1 lock on "+outcome,{timeout:5000},async t=>{
+    const env=config(),store=await vault(env);
+    t.after(()=>env.db.close());
+    await store.put("config",{STEAM_ID64:"76561190000000000",STEAM_API_KEY:"private-key",
+      ITAD_CLIENT_ID:"fixture",ITAD_CLIENT_SECRET:"private-secret"});
+    await store.write({access:"private-old",refresh:"private-original"});
+    if(outcome==="write failure"){
+      env.db.exec(`CREATE TRIGGER fail_write BEFORE INSERT ON vault WHEN NEW.name='token'
+        BEGIN SELECT RAISE(ABORT, 'private storage failure'); END;`);
+    }
+    const reads=[];
+    let exchanges=0;
+    t.mock.method(globalThis,"fetch",async (url,options)=>{
+      if(url.includes("GetWishlist"))return Response.json({response:{items:[]}});
+      if(url.includes("GetOwnedGames"))return Response.json({response:{game_count:0}});
+      if(url.includes("/oauth/token/")){
+        exchanges++;
+        if(outcome==="exchange failure")throw Error("private URL");
+        if(outcome==="rate limited")return Response.json({error:"invalid_grant",error_description:"private"},
+          {status:429,headers:{"Retry-After":"42"}});
+        return Response.json({access_token:"private-new",refresh_token:"private-next"});
+      }
+      reads.push(options.headers.Authorization);
+      return options.headers.Authorization==="Bearer private-new"?Response.json([]):new Response(null,{status:401});
+    });
+    const request=new Request(origin+"/mcp",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/call",params:{name:"wishlist_deals"}})});
+    const {result}=await (await worker.fetch(request,env,{access:{aud:env.ACCESS_AUD}})).json();
+    const success=outcome==="success";
+    assert.equal(exchanges,1);
+    assert.deepEqual(reads,["Bearer private-old","Bearer private-old",...(success?["Bearer private-new","Bearer private-new"]:[])]);
+    assert.equal(env.db.prepare("SELECT count(*) AS n FROM vault WHERE name='lock'").get().n,0);
+    assert.equal((await store.read()).refresh,success?"private-next":"private-original");
+    assert.equal(!!result.isError,!success);
+    const stats=result._meta["gameshelf/performance"];
+    assert.deepEqual([stats.requests,stats.failedRequests,stats.retries],success?[6,2,2]:[4,2,0]);
+    if(outcome==="rate limited"){
+      assert.deepEqual(result.content.map(c=>c.text),["ITAD authorization unavailable","ITAD HTTP 429\nRetry-After: 42"]);
+      assert.equal(result._meta["gameshelf/retryAfterSeconds"],42);
+    }
+    assert.doesNotMatch(JSON.stringify(result),/private|7656119|invalid_grant|oauth\/token/);
+  });
+}
+
+test("stopping a D1 refresh waiter keeps the other owner's lock and never starts an exchange",async t=>{
+  const env=config(),store=await vault(env),peer=await vault(env);
+  t.after(()=>env.db.close());
+  await store.write({access:"old",refresh:"original"});
+  const group=new AbortController(),failure=Error("first failure");
+  let delays=0;
+  t.mock.method(globalThis,"setTimeout",fn=>{
+    delays++;
+    group.abort(failure);
+    queueMicrotask(fn);
+  });
+  await peer.lock(async()=>{
+    await assert.rejects(tokenProvider({},store,assert.fail)("old",group.signal),e=>e===failure);
+    assert.equal(delays,1);
+    assert.equal(env.db.prepare("SELECT count(*) AS n FROM vault WHERE name='lock'").get().n,1);
+  });
+  assert.equal(env.db.prepare("SELECT count(*) AS n FROM vault WHERE name='lock'").get().n,0);
+});

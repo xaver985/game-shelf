@@ -35,7 +35,7 @@ MCP 客户端和 ITAD 应用各有一个回调地址。下表以 `games.example.
 | 配置页显示的 `https://games.example.org/itad/callback` | ITAD 应用的回调地址 |
 | `https://games.example.org/mcp` | ChatGPT 或其他 MCP 客户端的服务器地址 |
 
-已有实例请参阅[部署与升级说明](ACCESS.md)。升级到 1.4.0 可以沿用原 D1、`VAULT_KEY` 和 ITAD 授权范围。请单独备份原密钥，换一把新密钥会导致旧数据无法解密。
+已有实例请参阅[部署与升级说明](ACCESS.md)。升级到 1.4.1 可以沿用原 D1、`VAULT_KEY` 和 ITAD 授权范围。请单独备份原密钥，换一把新密钥会导致旧数据无法解密。
 
 ### 在电脑上运行
 
@@ -141,7 +141,7 @@ MCP 客户端和 ITAD 应用各有一个回调地址。下表以 `games.example.
 
 **可以用中文名查游戏吗？** 可以。比如输入“星露谷物语”或“《星露谷物語》”都能查找 Stardew Valley。名称搜索和查重会处理书名号与全角数字。对于[译名表](src/title-aliases.mjs)收录的名称，必要时还会向 Steam 和 ITAD 补查一次英文名。`aliasMatch` 表示英文名完全匹配。若补查失败，已有结果会标记 `aliasUnavailable`。未收录的译名仍可尝试原名或 Steam App ID。例如，用 `check_ownership` 查询 `{"appIds":[413150]}` 就能直接核对《星露谷物语》的记录。搜索为空不能证明没有买过。
 
-**为什么看不到 `giveaways`？** 1.4.0 的 `tools/list` 应返回 15 个工具。先确认客户端连到升级后的服务，再刷新工具列表。刷新后可能要等一会儿。
+**为什么看不到 `giveaways`？** 1.4.1 的 `tools/list` 应返回 15 个工具。先确认客户端连到升级后的服务，再刷新工具列表。刷新后可能要等一会儿。
 
 **为什么这一页为空，却还有下一页？** `waitlist_deals` 先取一页再筛选。`wishlist_deals` 先把符合价格条件的游戏排序，再逐页检查评分等详情。每次最多检查 20 款的详情。只要 `nextOffset` 不是 `null`，就可以把它作为下一次的 `offset`，其余筛选条件保持不变。翻阅 `wishlist_deals` 时建议同时传回 `snapshotId`。如果收到 `restartRequired`，请去掉 `offset` 和 `snapshotId` 重新查询。旧客户端仍可只传 `offset`，但这样无法检查翻页期间清单是否发生变化。
 
@@ -170,6 +170,10 @@ MCP 客户端和 ITAD 应用各有一个回调地址。下表以 `games.example.
 - `cacheReadErrors`、`cacheWriteErrors` 分别记录缓存读写失败次数，`cacheOversize` 记录因数据过大而跳过的写入次数。
 
 每次调用单独统计。统计中不含游戏名、账号或游戏 ID、搜索词、网址及密钥。GameShelf 不保存统计历史，也不向第三方发送这些数字。
+
+必需数据查询失败后，GameShelf 会停止为本次调用派发新任务，等已发出的请求结束，再返回最先出现的错误和最终统计。上游数据接口出错时，`result._meta["gameshelf/route"]` 只保留接口路径，不含查询参数。已开始的令牌交换会完成必要的写回和解锁。商店史低等可选数据暂时不可用时，仍可查看当前价格。
+
+ITAD 限流时，错误文本会包含 `ITAD HTTP 429`。如果 ITAD 提供了有效的 `Retry-After`，即使客户端看不到元数据，也能从第二段文本读到建议等待的秒数。相同的数值也会写入 `result._meta["gameshelf/retryAfterSeconds"]`。GameShelf 接受整数秒或 HTTP 日期，剩余时间向上取整，最多提示 86,400 秒。缺失、无效或已过期的值会被忽略。收到 429 后，GameShelf 不会休眠或自动重试。已有退避机制的客户端可以取两个等待时间中较长的一个，只等一次。
 
 </details>
 

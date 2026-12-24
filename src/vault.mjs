@@ -34,13 +34,14 @@ export async function vault(env){
   const put=async(name,data,expires=0)=>db.prepare("INSERT OR REPLACE INTO vault(name,value,expires) VALUES(?,?,?)").bind(name,await seal(name,data),expires).run();
   const take=async name=>open(name,await db.prepare("DELETE FROM vault WHERE name=? AND expires>? RETURNING value").bind(name,Date.now()).first("value"));
   const remove=name=>db.prepare("DELETE FROM vault WHERE name=?").bind(name).run();
-  async function lock(fn,{wait=false}={}){
+  async function lock(fn,{wait=false,signal}={}){
     const owner=crypto.randomUUID();
     const acquire=db.prepare(`INSERT INTO vault(name,value,expires) VALUES('lock',?,?)
       ON CONFLICT(name) DO UPDATE SET value=excluded.value,expires=excluded.expires
       WHERE vault.expires<=?`);
     // Only refresh callers wait. Allow one 20s exchange, with bounded D1 writes.
     for(let attempt=0;;attempt++){
+      signal?.throwIfAborted();
       const now=Date.now();
       const result=await acquire.bind(owner,now+60000,now).run();
       if(result.meta.changes===1)break;

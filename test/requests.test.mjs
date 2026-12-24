@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {setImmediate as tick} from "node:timers/promises";
 import {rpc} from "../src/core.mjs";
+import {tokenProvider} from "../src/oauth.mjs";
 import {mapTwo} from "../src/requests.mjs";
 import {dealCache} from "../src/deal-cache.mjs";
 
@@ -40,9 +41,12 @@ test("a failed batch stops queuing new work while another slot finishes",async()
     if(n===1)throw Error("throttled");
     await other.promise;
   });
-  await assert.rejects(pending,/throttled/);
-  other.resolve();
+  let returned=false;
+  const rejected=assert.rejects(pending,/throttled/).then(()=>{returned=true;});
   await tick();
+  assert.equal(returned,false);
+  other.reject(Error("late failure"));
+  await rejected;
   assert.deepEqual(started,[1,2]);
 });
 
@@ -121,6 +125,10 @@ test("metadata hits avoid only the detail request and time is measured per call"
   assert.deepEqual([first.stats.elapsedMs,first.stats.requests,first.stats.infoMisses],[23,4,1]);
   assert.deepEqual([second.stats.elapsedMs,second.stats.requests,second.stats.infoHits],[0,3,1]);
   assert.deepEqual(first.data,second.data);
+  t.mock.timers.tick(3600000);
+  const expired=await details();
+  assert.deepEqual([expired.stats.requests,expired.stats.infoMisses,expired.stats.infoHits],[4,1,0]);
+  assert.deepEqual([second.stats.requests,second.stats.infoHits,second.stats.infoMisses],[3,1,0]);
 });
 
 test("read errors, failed writes and oversize cache entries are counted separately",async()=>{
@@ -133,4 +141,216 @@ test("read errors, failed writes and oversize cache entries are counted separate
   const large=await details("x".repeat(1_250_001));
   assert(large.data);
   assert.deepEqual([large.stats.cacheReadErrors,large.stats.cacheWriteErrors,large.stats.cacheOversize],[1,0,1]);
+});
+
+const throttled=value=>new Response("private-body",{status:429,headers:value===undefined?{}:{"Retry-After":value}});
+const counts=s=>[s.requests,s.failedRequests,s.retries];
+
+for(const first of [401,429]){
+  test("wishlist waits for started work without retrying after a 429, first status "+first,{timeout:5000},async()=>{
+    const wait=Promise.withResolvers(),collection=Promise.withResolvers(),refresh=Promise.withResolvers();
+    const write=Promise.withResolvers(),unlock=Promise.withResolvers();
+    const events=[];
+    const store={
+      read:async()=>({access:"private-old",refresh:"private-original"}),
+      async lock(fn){
+        events.push("lock");
+        try{return await fn();}
+        finally{await unlock.promise;events.push("unlock");}
+      },
+      async write(next){
+        await write.promise;
+        events.push(next.refresh==="private-next"?"write":"incorrect token");
+      }
+    };
+    const config={...env,ITAD_CLIENT_ID:"fixture",ITAD_CLIENT_SECRET:"private-secret"};
+    config.getAccess=tokenProvider(config,store,async()=>{
+      events.push("exchange");
+      await refresh.promise;
+      return Response.json({access_token:"private-new",refresh_token:"private-next"});
+    });
+    let sent=0;
+    const pending=call("wishlist_deals",{},async url=>{
+      sent++;
+      if(url.includes("GetWishlist"))return Response.json({response:{items:[]}});
+      if(url.includes("GetOwnedGames"))return Response.json({response:{game_count:0}});
+      return url.includes("/waitlist/")?wait.promise:collection.promise;
+    },config).then(reply=>{events.push("return");return reply;});
+    await tick();
+    assert.equal(sent,4);
+    const reply=status=>status===401?wait.resolve(new Response(null,{status})):collection.resolve(throttled("12"));
+    reply(first);
+    await tick();
+    assert.deepEqual(events,first===401?["lock","exchange"]:[]);
+    reply(first===401?429:401);
+    await tick();
+    if(first===401)assert.deepEqual(events,["lock","exchange"]);
+    refresh.resolve();
+    await tick();
+    if(first===401)assert.deepEqual(events,["lock","exchange"]);
+    write.resolve();
+    await tick();
+    if(first===401)assert.deepEqual(events,["lock","exchange","write"]);
+    unlock.resolve();
+    const {result,stats}=await pending;
+    assert.equal(result.content[0].text,"ITAD HTTP 429");
+    assert.equal(result._meta["gameshelf/route"],"/collection/games/v1");
+    assert.equal(result._meta["gameshelf/retryAfterSeconds"],12);
+    assert.deepEqual(counts(stats),[4,2,0]);
+    assert.equal(sent,stats.requests);
+    assert.deepEqual(events,first===401?["lock","exchange","write","unlock","return"]:["return"]);
+    const snapshot=JSON.stringify({result,sent,events});
+    assert.doesNotMatch(snapshot,/private|7656119|https:/);
+    await tick();
+    assert.equal(JSON.stringify({result,sent,events}),snapshot);
+  });
+}
+
+test("429 hints are bounded seconds in metadata and text, never raw headers, queries or bodies",async t=>{
+  const now=Date.UTC(2030,0,1)+250;
+  t.mock.method(Date,"now",()=>now);
+  const date=ms=>new Date(now+ms).toUTCString();
+  for(const [header,expected] of [
+    ["0",0],[" 0012 ",12],[date(12000),12],["9".repeat(400),86400],[date(86401000),86400],
+    ["Tuesday, 01-Jan-30 00:00:12 GMT",12],["Tue Jan  1 00:00:12 2030",12],
+    ["Wednesday, 01-Jan-30 00:00:12 GMT"],["Tue Jan  1 00:00:12 1991"],["Monday, 01-Jan-90 00:00:12 GMT"],
+    [undefined],[""],["-1"],["+5"],["1.5"],["1e3"],["10, 20"],["NaN"],["Infinity"],
+    ["2030-01-02"],["Sat, 30 Feb 2030 00:00:00 GMT"],[date(-1000)],[date(0)],["private-url"]
+  ]){
+    const {result,stats}=await call("price_history",{gameId:id},()=>throttled(header));
+    assert.equal(result.isError,true);
+    assert.deepEqual(counts(stats),[1,1,0]);
+    assert.equal(result._meta["gameshelf/route"],"/games/history/v2");
+    assert.equal(result._meta["gameshelf/retryAfterSeconds"],expected);
+    assert.deepEqual(result.content.map(x=>x.text),expected===undefined?
+      ["ITAD HTTP 429"]:["ITAD HTTP 429","Retry-After: "+expected]);
+    assert.doesNotMatch(JSON.stringify(result),/private|https:|aa000000|GMT|7656119/);
+  }
+});
+
+test("a market failure stops both slots before its slow optional sibling finishes",async()=>{
+  const slow=Promise.withResolvers(),other=Promise.withResolvers(),seen=[];
+  let returned=false;
+  const pending=call("steam_prices",{appIds:[1],countries:["CN","US","GB","JP"],includeStoreLows:true},url=>{
+    if(url.includes("/lookup/"))return Response.json({"app/1":id});
+    const country=new URL(url).searchParams.get("country");
+    seen.push(country);
+    if(country==="US")return url.includes("/prices/")?throttled("10"):slow.promise;
+    return other.promise.then(()=>Response.json([]));
+  }).then(reply=>{returned=true;return reply;});
+  await tick();
+  other.resolve();
+  await tick();
+  assert.equal(returned,false);
+  assert.deepEqual(seen,["CN","CN","US","US"]);
+  slow.reject(Error("private-url"));
+  const {result,stats}=await pending;
+  assert.equal(result.content[0].text,"ITAD HTTP 429");
+  assert.equal(result._meta["gameshelf/route"],"/games/prices/v3");
+  assert.deepEqual(counts(stats),[5,2,0]);
+});
+
+test("optional 429 skips further optional reads but keeps prices and leaves other calls independent",async()=>{
+  const seen=[];
+  const send=url=>{
+    if(url.includes("/lookup/"))return Response.json({"app/1":id});
+    if(url.includes("/prices/"))return Response.json([{id,deals:[]}]);
+    seen.push(new URL(url).searchParams.get("country"));
+    return throttled("90");
+  };
+  const args={appIds:[1],countries:["CN","US","GB","JP"],includeStoreLows:true};
+  const runs=await Promise.all([call("steam_prices",args,send),call("steam_prices",args,send)]);
+  for(const {data,stats,result} of runs){
+    assert.deepEqual(counts(stats),[7,2,0]);
+    assert(data.markets.every(m=>m.results[0].prices.id===id&&m.results[0].storeLows===null));
+    assert.equal(result._meta["gameshelf/retryAfterSeconds"],undefined);
+  }
+  assert.deepEqual(seen.sort(),["CN","CN","US","US"]);
+});
+
+test("catalog and details drain delayed failures and retain the first required route",async()=>{
+  for(const name of ["search_games","game_details"]){
+    const slow=Promise.withResolvers();
+    const search=name==="search_games";
+    let returned=false;
+    const pending=call(name,search?{query:"private-title"}:{gameId:id},url=>{
+      if(url.includes("steam")||url.includes("/info/"))return slow.promise;
+      if(url.includes("/subs/")||url.includes("/storelow/"))return Response.json([]);
+      return new Response("private-body",{status:503,headers:{"Retry-After":"999"}});
+    }).then(reply=>{returned=true;return reply;});
+    await tick();
+    assert.equal(returned,false);
+    slow.resolve(throttled("1"));
+    const {result,stats}=await pending;
+    assert.deepEqual(counts(stats),[search?2:4,2,0]);
+    assert.equal(result._meta["gameshelf/route"],search?"/games/search/v1":"/games/prices/v3");
+    assert.equal(result._meta["gameshelf/retryAfterSeconds"],undefined);
+    assert.deepEqual(result.content,[{type:"text",text:"ITAD HTTP 503"}]);
+    assert.doesNotMatch(JSON.stringify(result),/private|https:|aa000000/);
+  }
+});
+
+test("a 429 on the single 401 retry keeps its route even if discarding the body fails",async()=>{
+  let requests=0;
+  const config={...env,getAccess:async old=>old?"private-new":"private-old"};
+  const {result,stats}=await call("collection",{},()=>{
+    if(++requests===1)return new Response(null,{status:401});
+    const body=new ReadableStream({cancel:async()=>{throw Error("private cancel");}});
+    return new Response(body,{status:429,headers:{"Retry-After":"30"}});
+  },config);
+  assert.deepEqual(counts(stats),[2,2,1]);
+  assert.equal(requests,2);
+  assert.equal(result._meta["gameshelf/route"],"/collection/games/v1");
+  assert.equal(result._meta["gameshelf/retryAfterSeconds"],30);
+  assert.deepEqual(result.content.map(c=>c.text),["ITAD HTTP 429","Retry-After: 30"]);
+  await tick();
+});
+
+test("ownership does not refresh an optional copies request after a required failure",async()=>{
+  const copies=Promise.withResolvers(),lookups=[];
+  const config={...env,getAccess:async old=>{lookups.push(old);return "private-old";}};
+  const pending=call("check_ownership",{appIds:[1]},url=>{
+    if(url.includes("/lookup/"))return Response.json({"app/1":id});
+    if(url.includes("GetOwnedGames"))return Response.json({response:{game_count:0}});
+    if(url.includes("/copies/"))return copies.promise;
+    return throttled("2");
+  },config);
+  await tick();
+  copies.resolve(new Response(null,{status:401}));
+  const {result,stats}=await pending;
+  assert.deepEqual(lookups,[undefined]);
+  assert.equal(result._meta["gameshelf/route"],"/collection/games/v1");
+  assert.deepEqual(counts(stats),[4,2,0]);
+});
+
+test("a delayed cache miss after throttling is counted without dispatching a detail request",async()=>{
+  const lookup=Promise.withResolvers(),paths=[];
+  const config={...env,dealCache:dealCache({get:()=>lookup.promise})};
+  const pending=call("game_details",{gameId:id},url=>{
+    paths.push(new URL(url).pathname);
+    return url.includes("/prices/")?throttled("5"):Response.json([]);
+  },config);
+  await tick();
+  lookup.reject(Error("private storage error"));
+  const {result,stats}=await pending;
+  assert.equal(result._meta["gameshelf/route"],"/games/prices/v3");
+  assert.deepEqual([stats.cacheReadErrors,stats.infoMisses,stats.requests],[1,1,3]);
+  assert.deepEqual(paths.sort(),["/games/prices/v3","/games/storelow/v2","/games/subs/v1"]);
+});
+
+test("a malformed required list closes the free slot before the slow Steam read finishes",async()=>{
+  const library=Promise.withResolvers(),seen=[];
+  const pending=call("wishlist_deals",{},url=>{
+    if(url.includes("GetWishlist"))return Response.json({response:{items:[]}});
+    if(url.includes("GetOwnedGames"))return library.promise;
+    seen.push(new URL(url).pathname);
+    return Response.json({unexpected:"private-body"});
+  },{...env,ITAD_ACCESS_TOKEN:"private-token"});
+  await tick();
+  library.resolve(Response.json({response:{game_count:0}}));
+  const {result,stats}=await pending;
+  assert.equal(result.isError,true);
+  assert.deepEqual(seen,["/waitlist/games/v1"]);
+  assert.deepEqual(counts(stats),[3,0,0]); // Invalid shape, but three HTTP successes.
+  assert.doesNotMatch(JSON.stringify(result),/private/);
 });

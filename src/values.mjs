@@ -15,6 +15,38 @@ export function timestamp(s){
   return ms;
 }
 
+// Normalize the two legacy HTTP-date forms before checking the calendar
+// and weekday. Date.parse alone accepts local times, fractions and rolled dates.
+function httpDate(value,now){
+  const legacy=/^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (\d\d)-(\w{3})-(\d\d) (\d\d:\d\d:\d\d) GMT$/.exec(value);
+  if(legacy){
+    const [,day,d,month,yy,time]=legacy;
+    // RFC 9110 interprets dates over 50 years ahead as the previous century.
+    const cutoff=new Date(now);
+    cutoff.setUTCFullYear(cutoff.getUTCFullYear()+50);
+    const end=cutoff.getUTCFullYear(),year=end-(end-Number(yy))%100;
+    value=day.slice(0,3)+", "+d+" "+month+" "+year+" "+time+" GMT";
+    if(Date.parse(value)>cutoff)return NaN;
+  }
+  const asctime=/^(\w{3}) (\w{3}) ( \d|[1-3]\d) (\d\d:\d\d:\d\d) (\d{4})$/.exec(value);
+  if(asctime){
+    const [,day,month,d,time,year]=asctime;
+    value=day+", "+d.replace(" ","0")+" "+month+" "+year+" "+time+" GMT";
+  }
+  if(value.length!==29)return NaN; // IMF-fixdate has a four-digit year.
+  const date=new Date(value);
+  return date.toUTCString()===value?date.getTime():NaN;
+}
+
+export function retryAfter(response,now=Date.now()){
+  const value=response.headers?.get?.("Retry-After")?.trim();
+  if(!value)return;
+  const max=86400;
+  if(/^\d+$/.test(value))return Math.min(Number(value),max);
+  const date=httpDate(value,now);
+  if(date>now)return Math.min(Math.ceil((date-now)/1000),max);
+}
+
 export class ProviderError extends Error {
   constructor(message,route,status){
     super(message);

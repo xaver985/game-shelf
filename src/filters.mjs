@@ -65,12 +65,12 @@ function matches(m,a) {
 
 // Only inspect the requested window. nextOffset always advances past every
 // inspected candidate, even when none pass the metadata filters.
-export async function filterOffers(candidates,a,info) {
+export async function filterOffers(candidates,a,info,group) {
   let unavailable=0;
   const results=await mapTwo(candidates,async item=>{
     let g;
     try {
-      g=await info(item.id);
+      g=await info(item.id,{allowMissing:true});
     } catch(e) {
       if(!(e instanceof InvalidGameInfo||e instanceof ProviderError&&e.status===404))throw e;
     }
@@ -82,6 +82,6 @@ export async function filterOffers(candidates,a,info) {
     if(!matches(m,a))return null;
     return {...item,title:g.title,type:m.type,releaseYear:m.releaseYear,score:m.score,
       scoreSource:m.scoreSource,tags:m.tags.slice(0,20)};
-  });
+  },group);
   return {results:results.filter(Boolean),unavailable};
 }

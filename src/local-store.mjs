@@ -18,9 +18,10 @@ export function localStore(file=".local-token") {
         await rename(tmp,file);
       } finally { await rm(tmp,{force:true}); }
     },
-    async lock(fn) {
+    async lock(fn,{signal}={}) {
       const dir=file+".lock";
       for(let i=0;;i++){
+        signal?.throwIfAborted();
         try { await mkdir(dir,{mode:0o700}); break; }
         catch(e) {
           if(e.code!=="EEXIST" || i>=240)throw Error("ITAD token store busy");

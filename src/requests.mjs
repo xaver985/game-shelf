@@ -1,22 +1,37 @@
-// Keep at most two tasks in flight. A free slot can take the next item
-// immediately. A rejected task stops both runners from starting more work.
-export async function mapTwo(items,visit){
+// Abort closes admission, including in nested groups. Keep the first error
+// and join every started task before the caller snapshots metrics.
+async function collect(items,visit,limit,group=new AbortController()){
   const results=new Array(items.length);
   let next=0;
   async function runner(){
-    while(next<items.length){
+    while(!group.signal.aborted&&next<items.length){
       const i=next++;
       try{results[i]=await visit(items[i]);}
-      catch(error){next=items.length;throw error;}
+      catch(error){group.abort(error);}
     }
   }
-  await Promise.all([runner(),runner()]);
+  await Promise.all(Array.from({length:Math.min(limit,items.length)},runner));
+  group.signal.throwIfAborted();
   return results;
 }
 
-export function batches(items,size,visit){
+export function together(jobs,group){
+  return collect(jobs,start=>start(),jobs.length,group);
+}
+
+export function mapTwo(items,visit,group){
+  return collect(items,visit,2,group);
+}
+
+export function batches(items,size,visit,group){
   const starts=Array.from({length:Math.ceil(items.length/size)},(_,i)=>i*size);
-  return mapTwo(starts,i=>visit(items.slice(i,i+size)));
+  return mapTwo(starts,i=>visit(items.slice(i,i+size)),group);
+}
+
+// Ignore cancellation failures on discarded HTTP bodies. A failed stream
+// must not replace the provider error or hold up the other branches.
+export function discard(response){
+  try{void response.body?.cancel().catch(()=>{});}catch{}
 }
 
 // Count only tool data requests, including retries. No URLs or arguments.

@@ -454,3 +454,20 @@ test("maximum wishlist leaves room for both private retries before scheduling me
   assert.equal(calls.filter(c=>c.path.includes("/info/")).length,7);
   assert.deepEqual([r.inspected,r.nextOffset,r.games.length],[7,7,7]);
 });
+
+test("an oversized price refresh invalidates the previous order and the next call can cache again",async()=>{
+  const {data,env,send}=fixture();
+  const page=async offset=>{
+    const stats={};
+    const result=await run("wishlist_deals",{offset,limit:1},env,send,stats);
+    return [result.games[0].id,stats.priceHits,stats.priceMisses,stats.cacheOversize,stats.cacheWriteErrors];
+  };
+  assert.deepEqual(await page(0),[id(1),0,0,0,0]);
+  assert.deepEqual(await page(1),[id(2),1,0,0,0]);
+  let voucher="券".repeat(420000); // UTF-8 bytes, not JS string length
+  data.prices=keys=>keys.map(key=>({id:key,deals:[{...offer,cut:key===id(2)?90:50,voucher:key===id(2)?voucher:""}]}));
+  assert.deepEqual(await page(0),[id(2),0,0,1,0]);
+  voucher="short";
+  assert.deepEqual(await page(1),[id(1),0,1,0,0]);
+  assert.deepEqual(await page(1),[id(1),1,0,0,0]);
+});

@@ -59,12 +59,12 @@ export function gameInfo(api,cache,stats){
     const entries=Array.isArray(saved?.value)?saved.value:[];
     return new Map(entries.filter(entry=>Array.isArray(entry)&&entry[1]?.expires>Date.now()));
   }
-  async function fetchInfo(id){
+  async function fetchInfo(id,options){
     const records=await (loading??=load());
     const cached=records.get(id);
     if(cache&&stats)stats[cached?"infoHits":"infoMisses"]++;
     if(cached)return cached.data;
-    const g=await api("/games/info/v2?id="+encodeURIComponent(id),undefined,true);
+    const g=await api("/games/info/v2?id="+encodeURIComponent(id),undefined,true,options);
     if(typeof g?.title!=="string"||!g.title.trim()||(g.id!=null&&(typeof g.id!=="string"||g.id.toLowerCase()!==id)))
       throw new InvalidGameInfo();
     const names=xs=>Array.isArray(xs)?xs.map(x=>x?.name??x).filter(x=>typeof x==="string").slice(0,8):[];
@@ -80,8 +80,8 @@ export function gameInfo(api,cache,stats){
     return data;
   }
   return {
-    get(id){
-      if(!pending.has(id))pending.set(id,fetchInfo(id));
+    get(id,options){
+      if(!pending.has(id))pending.set(id,fetchInfo(id,options));
       return pending.get(id);
     },
     async flush(){

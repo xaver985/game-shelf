@@ -1,7 +1,7 @@
 import {history} from "./history.mjs";
 import {matchesOffer,subscriptions,storeLows,withinWindow} from "./promotions.mjs";
 import {money,signalRank,uuid,validCut,check} from "./values.mjs";
-import {batches} from "./requests.mjs";
+import {batches,together} from "./requests.mjs";
 import {lookup} from "./itad.mjs";
 
 const comparable=(m,c)=>money(m)&&m.currency===c?m.amount:null;
@@ -42,7 +42,7 @@ function offers(row,deals,filters,now=Date.now()){
   return results.sort((a,b)=>signalRank(a)-signalRank(b)||b.cut-a.cut||a.currency.localeCompare(b.currency));
 }
 
-export async function rankedPrices(ids,a,prices,cache,stats){
+export async function rankedPrices(ids,a,prices,cache,stats,group){
   const {country,minCut,currency,maxPrice,lowOnly,includeOwned,offset}=a;
   // An offer can enter a relative time window even when no prices change.
   if(a.expiresWithinHours!==undefined)cache=null;
@@ -70,7 +70,7 @@ export async function rankedPrices(ids,a,prices,cache,stats){
       for(const d of best)deadline=Math.min(deadline,end(d));
       results.push({id,offers:best});
     }
-  });
+  },group);
   const rank=g=>signalRank(g.offers[0]);
   results.sort((a,b)=>rank(a)-rank(b)||b.offers[0].cut-a.offers[0].cut||a.id.localeCompare(b.id));
   const snapshot={query,results,missingPrices,deadline:Number.isFinite(deadline)?deadline:null};
@@ -88,9 +88,9 @@ export async function gameResearch(name,a,{api,prices,source,info,flush}){
   const id=a.gameId?.toLowerCase()??(await lookup([a.appId],api,{invalid})).get(a.appId);
   if(!id)return {source,appId:a.appId,status:"unmapped",...(invalid.size?{mappingInvalid:true}:{})};
   if(name==="price_history")return {source,appId:a.appId,...await history(id,a,api)};
-  const [g,table,subs,lows]=await Promise.all([
-    info(id),prices([id],country),subscriptions(api,country,id),storeLows(api,country,[id],a.shops)
-  ]);
+  const [g,table,subs,lows]=await together([
+    ()=>info(id),()=>prices([id],country),()=>subscriptions(api,country,id),()=>storeLows(api,country,[id],a.shops)
+  ],api.group);
   await flush?.();
   const p=table.get(id),now=Date.now();
   return {source,country,id,appId:a.appId,...g,tags:g.tags.slice(0,12),reviews:g.reviews.slice(0,10),

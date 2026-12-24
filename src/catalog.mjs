@@ -1,4 +1,5 @@
 import {uuid} from "./values.mjs";
+import {discard,together} from "./requests.mjs";
 import {lookup} from "./itad.mjs";
 import {titleTerms} from "./title-aliases.mjs";
 
@@ -16,7 +17,7 @@ async function steamSearch(query,country,send) {
       method:"GET",redirect:"manual",signal:AbortSignal.timeout(6000)
     });
     if (!response.ok) {
-      await response.body?.cancel();
+      discard(response);
       return null;
     }
     const {items} = await response.json();
@@ -30,11 +31,12 @@ async function steamSearch(query,country,send) {
 
 export async function searchCatalog(query,limit,country,{api,send}) {
   const {term,alias}=titleTerms(query);
-  const find=async title=>{
+  const find=async (title,optional=false)=>{
     const params=new URLSearchParams({title,results:String(limit)});
-    const [catalog,steam]=await Promise.all([
-      api("/games/search/v1?"+params,undefined,true),steamSearch(title,country,send)
-    ]);
+    const [catalog,steam]=await together([
+      ()=>api("/games/search/v1?"+params,undefined,true,{optional}),
+      ()=>steamSearch(title,country,send)
+    ],optional?undefined:api.group);
     requireData(Array.isArray(catalog));
     const games=catalog.slice(0,limit);
     for(const g of games)requireData(uuid(g?.id) && typeof g.title==="string");
@@ -48,7 +50,7 @@ export async function searchCatalog(query,limit,country,{api,send}) {
   let aliasUnavailable=false;
   if(alias && !catalog.some(g=>normalized(g.title)===alternate) && !steam.some(g=>normalized(g.name)===alternate)){
     try {
-      const extra=await find(alias);
+      const extra=await find(alias,!!(catalog.length||steam.length));
       catalog.push(...extra.games);
       steam.push(...(extra.steam??[]));
       steamSearchAvailable ||= extra.steam!==null;
@@ -123,7 +125,7 @@ export async function searchCatalog(query,limit,country,{api,send}) {
 // One copy lookup for the whole result set. Notes, tags and prices never
 // leave this function. Missing data cannot establish a zero count.
 async function pendingCopies(api){
-  const copies=await api("/collection/copies/v1",undefined,false,5000).catch(()=>null);
+  const copies=await api("/collection/copies/v1",undefined,false,{optional:true,timeout:5000}).catch(()=>null);
   if(!Array.isArray(copies))return null;
   const counts=new Map(),invalid=new Set();
   let unidentified=false;
@@ -140,11 +142,15 @@ async function pendingCopies(api){
 }
 export async function ownershipResults(candidates,{api,library,gameId}) {
   const mapped=candidates.some(g=>g.id);
-  const [rows,collection,pending] = await Promise.all([library(),mapped?api("/collection/games/v1"):[],
-    mapped?pendingCopies(api):null]);
-  requireData(Array.isArray(collection));
+  async function savedGames(){
+    const collection=mapped?await api("/collection/games/v1"):[];
+    requireData(Array.isArray(collection));
+    return new Set(collection.map(gameId));
+  }
+  const [rows,saved,pending]=await together([
+    library,savedGames,()=>mapped?pendingCopies(api):null
+  ],api.group);
   const owned = new Set(rows.map(g=>g.appId));
-  const saved = new Set(collection.map(gameId));
   return candidates.map(g=>{
     const ids = g.appIds??[g.appId];
     const inSteam = ids.length ? ids.some(n=>owned.has(n)) : null;

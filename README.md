@@ -35,7 +35,7 @@ Your MCP client and ITAD use separate callback URLs. Replace `YOUR-HOST` with yo
 | The `https://YOUR-HOST/itad/callback` URL shown on the setup page | Your ITAD application's callback settings |
 | `https://YOUR-HOST/mcp` | The MCP server address in ChatGPT or your other client |
 
-**Upgrading an existing Worker?** Follow the [deployment and upgrade guide](ACCESS.md). Version 1.4.0 uses your existing D1 database, `VAULT_KEY` and ITAD permissions. Back up the key separately. Replacing it will leave you unable to decrypt your saved settings.
+**Upgrading an existing Worker?** Follow the [deployment and upgrade guide](ACCESS.md). Version 1.4.1 uses your existing D1 database, `VAULT_KEY` and ITAD permissions. Back up the key separately. Replacing it will leave you unable to decrypt your saved settings.
 
 ### Local setup
 
@@ -142,7 +142,7 @@ An ITAD game can have several copies or no recorded copies. Copy results omit pr
 
 **Can I search in Chinese?** Yes. For example, `星露谷物语` and `《星露谷物語》` both search for Stardew Valley. Both title tools handle Chinese title marks and full-width digits. For names on the [alias list](src/title-aliases.mjs), they can also send one English search to Steam and ITAD. `aliasMatch` marks an exact match on the English name. If the extra lookup fails, `aliasUnavailable` flags any results that came from the first search alone. If a translation isn't listed, try the original title or pass `{"appIds":[413150]}` to `check_ownership` for Stardew Valley. An empty search leaves ownership unknown.
 
-**Why is `giveaways` missing?** Version 1.4.0 lists 15 tools. Check that your client connects to the updated server and refresh its tool list. Allow a little time for the change to appear.
+**Why is `giveaways` missing?** Version 1.4.1 lists 15 tools. Check that your client connects to the updated server and refresh its tool list. Allow a little time for the change to appear.
 
 **Why is there another page when this one is empty?** `waitlist_deals` filters one page of your original list at a time. `wishlist_deals` ranks price matches first, then checks details like scores within each page. A call can check details for up to 20 games. If `nextOffset` has a value, use it as `offset` with the same filters. Stop when it returns `null`. For `wishlist_deals`, also pass the returned `snapshotId`. If `restartRequired` is true, start over without `offset` or `snapshotId`. Older clients can still use `offset` alone, but then changes between pages may go undetected.
 
@@ -162,7 +162,7 @@ An ITAD game can have several copies or no recorded copies. Copy results omit pr
 <details>
 <summary>How can I tell why a call is slow?</summary>
 
-GameShelf 1.4.0 can look up two markets at a time. If you request store lows, it fetches them alongside current prices. Wishlist batches and detail checks also run two at a time. Each new request starts as soon as a slot is free, and the results keep their original order.
+GameShelf can look up two markets at a time. If you request store lows, it fetches them alongside current prices. Wishlist batches and detail checks also run two at a time. Each new request starts as soon as a slot is free, and the results keep their original order.
 
 For a quick check, run `npm run smoke -- --metrics` with your ITAD API key. Add `--metrics` to any of the smoke checks below to see the same counters. MCP clients that expose response metadata can read them at `result._meta["gameshelf/performance"]` on successful and failed tool calls.
 
@@ -171,6 +171,10 @@ For a quick check, run `npm run smoke -- --metrics` with your ITAD API key. Add 
 - `cacheReadErrors`, `cacheWriteErrors` and `cacheOversize` distinguish storage failures from entries skipped because of size.
 
 Counters start at zero for each call. They contain no titles, IDs, queries, URLs or credentials. GameShelf saves no performance history and sends no metrics to third parties.
+
+If a required lookup fails, GameShelf stops scheduling work for that call. It waits for requests already in flight, including any token refresh, write and lock release, before returning the first error and final counters. For provider errors, `result._meta["gameshelf/route"]` identifies the API path without the query string. Optional data such as store lows can still be unavailable without failing a price lookup.
+
+When ITAD rate-limits a call, the error text includes `ITAD HTTP 429`. If ITAD sends a valid `Retry-After`, GameShelf also returns the wait in seconds in a separate text block and in `result._meta["gameshelf/retryAfterSeconds"]`. It accepts whole seconds and HTTP dates, rounds up to the next second and caps the hint at 86,400 seconds. Missing, invalid or expired values produce no hint. GameShelf never sleeps or retries on a 429. Clients with their own backoff can use the longer of the two delays and wait once.
 
 </details>
 

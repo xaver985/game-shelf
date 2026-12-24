@@ -4,11 +4,12 @@ import {ProviderError,uuid,check} from "./values.mjs";
 import {searchCatalog,ownershipResults} from "./catalog.mjs";
 import {validateFilters,needsInfo,filterOffers} from "./filters.mjs";
 import {steam,steamPage,libraryStats} from "./steam.mjs";
+import {ExchangeError} from "./oauth.mjs";
 import {version} from "./version.mjs";
 import {gameInfo} from "./deal-cache.mjs";
 import {giveaways,normalizeOffers,matchesOffer,storeLows,withinWindow} from "./promotions.mjs";
 import {itadClient,lookup,priceTable} from "./itad.mjs";
-import {mapTwo,measureRequests} from "./requests.mjs";
+import {mapTwo,measureRequests,together} from "./requests.mjs";
 import {tools} from "./tools.mjs";
 
 export {tools};
@@ -49,7 +50,7 @@ async function dispatch(name,a,env,send,stats){
     return steamPage(await steam(kind,env,send),kind,a);
   }
   const api=itadClient(env,send,stats);
-  const prices=(ids,market)=>priceTable(api,ids,market);
+  const prices=(ids,market,options)=>priceTable(api,ids,market,options);
   if(name==="giveaways")return giveaways({offset,limit,expiresWithinHours:a.expiresWithinHours},api,source);
   const info=gameInfo(api,env.dealCache,stats);
   const ownership=candidates=>ownershipResults(candidates,{
@@ -63,7 +64,7 @@ async function dispatch(name,a,env,send,stats){
     if(name==="check_ownership"&&found.results.length){
       found.results=await ownership(found.results);
     } else if(name==="search_games"&&a.includeStores!==false){
-      const table=await prices(found.results.map(g=>g.id).filter(Boolean),cc).catch(()=>null);
+      const table=await prices(found.results.map(g=>g.id).filter(Boolean),cc,{optional:true}).catch(()=>null);
       found.storesAvailable=table!==null;
       for(const g of found.results){
         if(!table||!g.id){g.stores=null;continue;}
@@ -95,9 +96,11 @@ async function dispatch(name,a,env,send,stats){
     if(name==="check_ownership")return {source:["Steam",source],results:await ownership(mapped)};
     const ids=[...new Set(mapping.values())];
     const reports=await mapTwo([...new Set(markets.map(x=>x.toUpperCase()))],async country=>{
-      const [table,lows]=await Promise.all([prices(ids,country),a.includeStoreLows?storeLows(api,country,ids,a.shops):null]);
+      const [table,lows]=await together([
+        ()=>prices(ids,country),()=>a.includeStoreLows?storeLows(api,country,ids,a.shops):null
+      ],api.group);
       return {country,table,lows};
-    });
+    },api.group);
     const now=Date.now();
     const marketsOut=reports.map(({country,table,lows})=>({source,country,results:mapped.map(({appId,...game})=>{
       const row=table.get(game.id);
@@ -149,7 +152,7 @@ async function dispatch(name,a,env,send,stats){
     const deals=active.filter(d=>d.cut>=minCut&&matchesOffer(d,a));
     if(deals.length)results.push({id,title:g.title??g.game?.title,deals,historyLow:p.historyLow});
   }
-  const filtered=needsInfo(a)?await filterOffers(results,a,info.get):{results};
+  const filtered=needsInfo(a)?await filterOffers(results,a,info.get,api.group):{results};
   await info.flush();
   const now=Date.now();
   for(const g of filtered.results)g.deals=g.deals.filter(d=>withinWindow(d.expiry,a.expiresWithinHours,now));
@@ -183,7 +186,18 @@ export async function rpc(q,env,send=fetch){
         const message=/^(Set STEAM_ID64|Set STEAM_API_KEY|Steam recent playtime unavailable|Steam library unavailable: check key and privacy|Steam wishlist unavailable: check visibility or empty response|ITAD login required: run npm run login|ITAD authorization unavailable|ITAD token store busy|Set ITAD_CLIENT_ID and ITAD_CLIENT_SECRET|Invalid arguments|Steam list too large|Wishlist too large|Set ITAD_API_KEY|Authorize ITAD first)$/.test(e.message)||e instanceof ProviderError?e.message:"Provider response unavailable or unexpected";
         const route=providerRoute(e);
         if(route)_meta["gameshelf/route"]=route;
-        return ok({isError:true,content:[{type:"text",text:message}],_meta});
+        const content=[{type:"text",text:message}];
+        if((e instanceof ProviderError||e instanceof ExchangeError)&&e.status===429){
+          const seconds=e.retryAfterSeconds;
+          const hint=[];
+          if(e instanceof ExchangeError)hint.push("ITAD HTTP 429");
+          if(seconds!==undefined){
+            _meta["gameshelf/retryAfterSeconds"]=seconds;
+            hint.push("Retry-After: "+seconds);
+          }
+          if(hint.length)content.push({type:"text",text:hint.join("\n")});
+        }
+        return ok({isError:true,content,_meta});
       }
     }
     default:return error(-32601,"Method not found");

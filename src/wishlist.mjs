@@ -33,11 +33,15 @@ export async function wishlist(name,a,{api,prices,steam,gameId,source,cache,info
     ...(planning?{status:"plan_changed",currency:a.currency,budget:a.budget,total:0,remaining:a.budget,nextRequest:null}
       :{status:"results_changed",nextOffset:null})});
   if(planning&&offset>0&&!a.snapshotId)return restart();
+  async function privateList(path){
+    const rows=await api(path);
+    if(!Array.isArray(rows))throw Error("Invalid list");
+    return rows;
+  }
   const [wishes,library,wait,collection]=await mapTwo([
     ()=>steam("wishlist"),()=>steam("library"),
-    ()=>api("/waitlist/games/v1"),()=>api("/collection/games/v1")
-  ],read=>read());
-  if(!Array.isArray(wait)||!Array.isArray(collection))throw Error("Invalid list");
+    ()=>privateList("/waitlist/games/v1"),()=>privateList("/collection/games/v1")
+  ],read=>read(),api.group);
   const mapped=await lookup([...new Set([...wishes,...library].map(g=>g.appId))],api,{cache,stats});
   const owned=new Set(collection.map(gameId)),ownedApps=new Set(library.map(g=>g.appId));
   let unresolvedLibrary=0;
@@ -58,7 +62,7 @@ export async function wishlist(name,a,{api,prices,steam,gameId,source,cache,info
   }
   const ids=[...games.keys()].filter(id=>a.includeOwned||!owned.has(id));
   if(ids.length>2000)throw Error("Wishlist too large");
-  const {results,missingPrices,deadline}=await rankedPrices(ids.sort(),a,prices,cache,stats);
+  const {results,missingPrices,deadline}=await rankedPrices(ids.sort(),a,prices,cache,stats,api.group);
   const summary={source:["Steam",source],country,merged:games.size,excludedOwned:games.size-ids.length,
     unresolvedLibrary,unmapped:missing.length,unmappedSample:missing.slice(0,10),missingPrices,offset};
   const advanced=needsInfo(a);
@@ -75,7 +79,7 @@ export async function wishlist(name,a,{api,prices,steam,gameId,source,cache,info
   }));
   let page=window;
   if(advanced){
-    const filtered=await filterOffers(window,a,info);
+    const filtered=await filterOffers(window,a,info,api.group);
     page=filtered.results;
     summary.priceMatches??=results.length;
     summary.inspected=window.length;
@@ -99,7 +103,7 @@ export async function wishlist(name,a,{api,prices,steam,gameId,source,cache,info
   let titleFailed=false;
   await mapTwo(untitled,async g=>{
     if(titleFailed)return;
-    try{g.title=(await info(g.id)).title??null;}catch{titleFailed=true;}
+    try{g.title=(await info(g.id,{optional:true})).title??null;}catch{titleFailed=true;}
   });
   await flush?.();
   // A title, metadata lookup or cache write may outlive a selected offer.

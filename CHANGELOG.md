@@ -1,3 +1,11 @@
+# GameShelf MCP 1.4.1
+
+- Fixed a race between ITAD token refresh and a failed lookup. If a required lookup fails, GameShelf stops scheduling new work, finishes any token exchange and releases the lock before returning the first error. A late 401 no longer triggers a retry after a required request hits a rate limit.
+- ITAD rate limits now include a wait time when the provider supplies a valid `Retry-After`. Clients can read it in the error text or in `result._meta["gameshelf/retryAfterSeconds"]`. The hint is capped at 24 hours. GameShelf leaves the decision to retry to the client.
+- Performance counters now include all requests that started before the failure. Optional data such as store lows can still be unavailable without interrupting a price comparison.
+
+All 15 read-only tools keep their existing inputs and pagination. Existing D1 data, vault keys and OAuth permissions carry over. No new dependencies or setup steps are required.
+
 # GameShelf MCP 1.4.0
 
 - Compare up to two markets at once. Wishlist batches and metadata checks can start the next request as soon as either slot is free. Result order and pagination stay stable.

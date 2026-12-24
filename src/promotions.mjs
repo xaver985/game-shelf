@@ -39,7 +39,7 @@ export async function giveaways({offset,limit,expiresWithinHours},api,source){
 async function batch(api,path,country,ids,field,project){
   const found=new Map(ids.map(id=>[id,[]])),invalid=new Set(),seen=new Set();
   if(!ids.length)return ()=>null;
-  const rows=await api(path+"?country="+country,ids,false,5000).catch(()=>null);
+  const rows=await api(path+"?country="+country,ids,false,{optional:true,timeout:5000}).catch(()=>null);
   if(!Array.isArray(rows))return ()=>null;
   let unidentified=false;
   for(const row of rows){

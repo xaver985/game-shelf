@@ -1,3 +1,6 @@
+import {retryAfter} from "./values.mjs";
+import {discard} from "./requests.mjs";
+
 // All provider errors are mapped to fixed strings; never echo tokens or response bodies.
 export const loginRequired = "ITAD login required: run npm run login";
 const unavailable = "ITAD authorization unavailable";
@@ -23,6 +26,12 @@ export async function exchange(env, grant, send = fetch, now = Date.now) {
   } catch {throw new ExchangeError("transport");}
   // Manual mode also works on legacy workerd. Never forward grants to a redirect.
   if(response.status>=300 && response.status<400)throw new ExchangeError("redirect",response.status);
+  if(response.status===429){
+    const error=new ExchangeError("http",429);
+    error.retryAfterSeconds=retryAfter(response,now());
+    discard(response);
+    throw error;
+  }
   const data=await response.json().catch(()=>null);
   if(!response.ok){
     const reason=["invalid_grant","invalid_client","invalid_request","invalid_scope","unauthorized_client",
@@ -47,17 +56,23 @@ export async function exchange(env, grant, send = fetch, now = Date.now) {
 
 // The store serializes refreshes, including across CLI processes in one directory.
 export function tokenProvider(env, store, send = fetch, now = Date.now) {
-  return async (rejected) => {
+  return async (rejected,signal) => {
     const current = token => {
       if (!valid(token?.access) || (token.client && token.client !== env.ITAD_CLIENT_ID))
         throw Error(loginRequired);
       if (rejected !== undefined) return token.access !== rejected;
       return !token.expires || token.expires > now() + (token.refresh ? 30000 : 0);
     };
+    signal?.throwIfAborted();
     const first = await store.read();
     if (current(first)) return first.access;
+    signal?.throwIfAborted();
     return store.lock(async () => {
+      signal?.throwIfAborted();
       const old = await store.read();
+      // After exchange starts the refresh token may have rotated. Always
+      // finish writing the new credentials and releasing the lock.
+      signal?.throwIfAborted();
       if (current(old)) return old.access;
       // A peer may have rotated into the normal 30-second refresh window.
       if (old.access !== first.access && old.expires > now()) return old.access;
@@ -71,6 +86,6 @@ export function tokenProvider(env, store, send = fetch, now = Date.now) {
       }
       await store.write(next);
       return next.access;
-    }, {wait:true});
+    }, {wait:true,signal});
   };
 }
