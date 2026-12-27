@@ -6,6 +6,7 @@ import {itadClient} from "./itad.mjs";
 import {steam} from "./steam.mjs";
 import {exchange,tokenProvider,ExchangeError} from "./oauth.mjs";
 import {vault} from "./vault.mjs";
+import {beforeIdentityChange,managedHistory} from "./snapshot-worker.mjs";
 const random=()=>crypto.randomUUID().replaceAll("-","")+crypto.randomUUID().replaceAll("-","");
 const headers={"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","Referrer-Policy":"no-referrer",
  "Content-Security-Policy":"default-src 'none'; base-uri 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'self' https://isthereanydeal.com",
@@ -29,7 +30,7 @@ export async function site(req,env,mcp){
   }
   if(path==="/mcp"){
     const getAccess=tokenProvider(config,store);
-    return mcp(req,{...config,getAccess,dealCache:dealCache(store,config.cacheRevision)});
+    return mcp(req,{...config,getAccess,dealCache:dealCache(store,config.cacheRevision)},managedHistory(env,store,config));
   }
   if(setupRequest){
     let token;
@@ -49,10 +50,16 @@ export async function site(req,env,mcp){
       if(!entry||entry.client!==config.ITAD_CLIENT_ID)return page(t.used+back,400);
       phase="lock";
       await store.lock(async()=>{
+        const saved=(await store.get("config"))||{};
+        if(saved.ITAD_CLIENT_ID!==config.ITAD_CLIENT_ID||saved.ITAD_CLIENT_SECRET!==config.ITAD_CLIENT_SECRET)
+          throw Error("Configuration changed");
         phase="exchange";
         const token=await exchange(config,{grant_type:"authorization_code",code,redirect_uri,code_verifier:entry.verifier});
         phase="save";
+        // A fresh grant can name a different user of the same ITAD app.
+        const next=await beforeIdentityChange(env,store,saved);
         await store.write(token);
+        if(next!==saved)await store.put("config",next);
         phase="unlock";
       });
     }catch(e){
@@ -127,7 +134,8 @@ export async function site(req,env,mcp){
         return page(key+t.invalidValue+back,400);
     }
     await store.lock(async()=>{
-      const next=(await store.get("config"))||{};
+      const saved=(await store.get("config"))||{};
+      let next={...saved};
       let reset=false;
       for(const field of fields){
         const value=String(form.get(field)||"").trim();
@@ -135,6 +143,8 @@ export async function site(req,env,mcp){
         if(field.startsWith("ITAD_CLIENT")&&next[field]!==value)reset=true;
         next[field]=value;
       }
+      if(reset||next.STEAM_ID64!==saved.STEAM_ID64||saved.historyNext)
+        next=await beforeIdentityChange(env,store,saved,next);
       if(reset)await store.remove("token");
       next.cacheRevision=crypto.randomUUID();
       await store.put("config",next);

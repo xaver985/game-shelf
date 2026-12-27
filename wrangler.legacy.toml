@@ -1,3 +1,5 @@
+# The legacy mode has no archive binding. Do not add a Cron Trigger.
+# Omission preserves existing triggers. Review them before an upgrade.
 name = "gameshelf-mcp-preview"
 main = "src/worker.mjs"
 compatibility_date = "2025-10-01"

@@ -1,6 +1,6 @@
 {
   "name": "gameshelf-mcp",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -14,7 +14,9 @@
     "login": "node --env-file-if-exists=.env login.mjs",
     "smoke": "node --env-file-if-exists=.env smoke.mjs",
     "deploy:managed": "node scripts/deploy.mjs",
-    "deploy:button": "node scripts/dispatch.mjs"
+    "deploy:button": "node scripts/dispatch.mjs",
+    "history:check": "node scripts/history-upgrade.mjs --check",
+    "history:rehearse": "node scripts/history-upgrade.mjs --rehearse"
   },
   "devDependencies": {
     "wrangler": "4.65.0"

@@ -6,12 +6,12 @@ export function dealCache(store, revision = "") {
   const memory = store ? null : new Map();
   const invalid=new Set();
   return {
-    async read(slot, stats) {
+    async read(slot, stats, clock = Date.now) {
       const key = "deals:v1:" + slot;
       if(invalid.has(key))return null;
       try {
         const entry = store ? await store.get(key) : memory.get(key);
-        if (entry?.revision === revision && entry.expires > Date.now()) return entry;
+        if (entry?.revision === revision && entry.expires > clock()) return entry;
       } catch {
         if(stats)stats.cacheReadErrors++;
         // A cache miss must never bypass live ownership checks.

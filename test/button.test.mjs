@@ -1,11 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {readFileSync} from "node:fs";
+import {readdirSync,readFileSync} from "node:fs";
 const read=p=>readFileSync(p,"utf8");
 test("managed template requests only the vault secret and migrates before deployment",()=>{
   const pkg=JSON.parse(read("package.json"));
   assert.equal(read(".env.example").trim(),"VAULT_KEY=");
-  assert.equal(read("migrations/0001_vault.sql").trim(),read("schema.sql").trim());
+  const files=readdirSync("migrations").filter(f=>f.endsWith(".sql")).sort();
+  assert.deepEqual(files.slice(0,5),["0001_vault.sql","0002_snapshot.sql","0003_publication.sql",
+    "0004_evidence.sql","0005_staging_guards.sql"]);
+  const vault=read("migrations/0001_vault.sql");
+  assert.equal(vault.trim(),"CREATE TABLE IF NOT EXISTS vault (name TEXT PRIMARY KEY, value TEXT NOT NULL, expires INTEGER NOT NULL DEFAULT 0);");
+  assert.equal(read("schema.sql").split("\n")[0],vault.trim());
+  assert.equal(read("schema.sql"),files.map(f=>read("migrations/"+f)).join(""));
   assert.equal(pkg.scripts["deploy:button"],"node scripts/dispatch.mjs");
   const config=read("wrangler.toml");
   for(const name of ["DB","PUBLIC_ORIGIN","ACCESS_AUD","ACCESS_TEAM_DOMAIN","VAULT_KEY"]){

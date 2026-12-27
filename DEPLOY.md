@@ -4,6 +4,8 @@
 
 For new installations, use a Cloudflare-managed domain, a GitHub or GitLab account and a password manager. For upgrades, keep the existing D1 and VAULT_KEY and skip the button.
 
+**1.5.0** serves 15 tools from this template. On an approved managed site, `HISTORY_MODE=read` enables 18 tools after Access. Only `daily` also accepts scheduled collection. The template defaults to no Cron Trigger. To manage the slot during deployment, verify the target and every other schedule before using the [inventory example](history.example.env) privately. A mode change alone cannot withdraw a trigger. The button uses the public repository, so check its revision before installation. See [preflight and rollback](docs/history-release.md).
+
 ![Installation overview](docs/setup-en.svg)
 
 ## 1. Protect the hostname

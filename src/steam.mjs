@@ -1,7 +1,7 @@
 // Only the account configured by the operator can be queried.
 const positive = n => Number.isSafeInteger(n) && n > 0;
 const minutes = n => Number.isSafeInteger(n) && n >= 0 ? n : null;
-export async function steam(kind,env,send,{idsOnly=false}={}) {
+export async function steam(kind,env,send,{idsOnly=false,inspect}={}) {
   const steamid=env.STEAM_ID64;
   if(typeof steamid!=="string" || !/^7656119\d{10}$/.test(steamid)) throw Error("Set STEAM_ID64");
   const library=kind==="library";
@@ -17,7 +17,9 @@ export async function steam(kind,env,send,{idsOnly=false}={}) {
   try{
     const response=await send(url.href,{method:"GET",redirect:"manual",signal:AbortSignal.timeout(15000)});
     if(!response.ok)throw Error();
-    const data=(await response.json()).response;
+    const payload=await response.json();
+    const data=payload.response;
+    inspect?.(payload,response);
     const rows=library?(data.games??(data.game_count===0?[]:null)):data.items;
     if(!Array.isArray(rows)||rows.some(g=>!positive(g?.appid)))throw Error();
     if(library&&data.game_count!==undefined&&data.game_count!==rows.length)throw Error();

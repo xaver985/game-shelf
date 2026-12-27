@@ -4,6 +4,8 @@
 
 适用于新建个人服务。准备一个已接入 Cloudflare 的域名、GitHub 或 GitLab 账号，以及密码管理器。已有服务请保留原 D1 和 VAULT_KEY，不要用按钮覆盖。
 
+**1.5.0** 的模板连接到默认 15 个工具。获准启用后，托管站点用 `HISTORY_MODE=read` 在 Access 验证后提供 18 个工具。仅 `daily` 模式同时接收定时采集事件。默认模板不安装 Cron。需要在部署时管理启停的所有者须先核对目标和全部其他任务，按[清单样例](history.example.env)准备私有配置。单改模式不会撤销旧触发器。按钮取公开仓库当前内容，使用前请核实源码版本。参阅[升级预检与回滚](docs/history-release.zh-CN.md)。
+
 ![部署流程示意图](docs/setup-zh.svg)
 
 ## 1. 先设置访问权限

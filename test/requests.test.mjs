@@ -2,8 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {setImmediate as tick} from "node:timers/promises";
 import {rpc} from "../src/core.mjs";
+import {itadClient,lookup} from "../src/itad.mjs";
 import {tokenProvider} from "../src/oauth.mjs";
-import {mapTwo} from "../src/requests.mjs";
+import {mapTwo,measureRequests} from "../src/requests.mjs";
 import {dealCache} from "../src/deal-cache.mjs";
 
 const id="aa000000-0000-4000-8000-000000000001";
@@ -145,6 +146,116 @@ test("read errors, failed writes and oversize cache entries are counted separate
 
 const throttled=value=>new Response("private-body",{status:429,headers:value===undefined?{}:{"Retry-After":value}});
 const counts=s=>[s.requests,s.failedRequests,s.retries];
+
+const lookupApps=Array.from({length:1001},(_,i)=>i+1);
+async function lookupCall(name,slot=-1,bad){
+  const config={...env,ITAD_ACCESS_TOKEN:"fixture",dealCache:dealCache()};
+  const args=name==="budget_picks"?{currency:"CNY",budget:100}:{currency:"CNY"};
+  const sizes=[];
+  let sent=0;
+  const response=await call(name,args,async(url,{body})=>{
+    sent++;
+    const path=new URL(url).pathname;
+    if(path.includes("GetWishlist"))return Response.json({response:{items:lookupApps.map(appid=>({appid}))}});
+    if(path.includes("GetOwnedGames"))return Response.json({response:{games:[]}});
+    if(path==="/waitlist/games/v1"||path==="/collection/games/v1")return Response.json([]);
+    if(path!=="/lookup/id/shop/61/v1")throw Error("Unexpected request");
+    const index=sizes.length;
+    sizes.push(JSON.parse(body).length);
+    if(index!==slot)return Response.json({});
+    return bad instanceof Response?bad:Response.json(bad);
+  },config);
+  assert.equal(response.stats.requests,sent);
+  return {...response,sizes};
+}
+
+for(const name of ["wishlist_deals","budget_picks"]){
+  for(const slot of [0,1]){
+    test(name+" stops lookup dispatch on invalid top-level data in slot "+slot,async()=>{
+      for(const bad of [null,[],"private payload",42,false]){
+        const {sizes,result,stats}=await lookupCall(name,slot,bad);
+        assert.deepEqual(sizes,[500,500]);
+        assert.deepEqual(counts(stats),[6,0,0]);
+        assert(result.isError);
+        assert.deepEqual(result.content,[{type:"text",text:"Provider response unavailable or unexpected"}]);
+        assert.equal(result._meta["gameshelf/route"],undefined);
+      }
+    });
+  }
+  test(name+" accepts empty lookup tables and runs the final batch",async()=>{
+    const {sizes,data,stats}=await lookupCall(name);
+    assert.deepEqual(sizes,[500,500,1]);
+    assert.deepEqual(counts(stats),[7,0,0]);
+    assert.equal(data.unmapped,1001);
+  });
+}
+
+test("lookup 429 stops new batches without retrying and retains the safe wait hint",async()=>{
+  const {sizes,result,stats}=await lookupCall("wishlist_deals",1,throttled("12"));
+  assert.deepEqual(sizes,[500,500]);
+  assert.deepEqual(counts(stats),[6,1,0]);
+  assert.equal(result.content[0].text,"ITAD HTTP 429");
+  assert.equal(result._meta["gameshelf/route"],"/lookup/id/shop/61/v1");
+  assert.equal(result._meta["gameshelf/retryAfterSeconds"],12);
+});
+
+for(const lateStatus of [200,429]){
+  test("lookup drains an admitted third batch returning "+lateStatus+" without caching partial results",async()=>{
+    const gates=Array.from({length:3},()=>Promise.withResolvers()),sizes=[];
+    const cache=dealCache();
+    const {request,stats}=measureRequests((url,{body})=>{
+      const index=sizes.length;
+      sizes.push(JSON.parse(body).length);
+      return gates[index].promise;
+    });
+    const api=itadClient(env,request,stats);
+    let settled=false;
+    const pending=assert.rejects(lookup(lookupApps,api,{cache,stats}),error=>{
+      assert.equal(error,api.group.signal.reason);
+      return error.message==="Invalid lookup";
+    }).then(()=>{settled=true;});
+    await tick();
+    assert.deepEqual(sizes,[500,500]);
+    gates[0].resolve(Response.json({"app/1":id}));
+    await tick();
+    assert.deepEqual(sizes,[500,500,1]);
+    assert.equal(api.group.signal.aborted,false);
+    gates[1].resolve(Response.json(null));
+    await tick();
+    assert.equal(api.group.signal.reason.message,"Invalid lookup");
+    assert.equal(settled,false);
+    gates[2].resolve(lateStatus===429?throttled("12"):Response.json({"app/1001":id}));
+    await pending;
+    assert.deepEqual(counts(stats),[3,lateStatus===429?1:0,0]);
+    assert.equal(await cache.read("mapping"),null);
+  });
+}
+
+test("lookup also closes admission for an injected function without a group",async()=>{
+  const sizes=[];
+  await assert.rejects(lookup(lookupApps,async(path,keys)=>{
+    sizes.push(keys.length);
+    return sizes.length===2?null:{};
+  }),/Invalid lookup/);
+  assert.deepEqual(sizes,[500,500]);
+});
+
+test("lookup caches only confirmed mappings and distinguishes bad IDs from absent or null IDs",async()=>{
+  const cache=dealCache(),invalid=new Set(),calls=[];
+  const {request,stats}=measureRequests(async(url,{body})=>{
+    calls.push(JSON.parse(body));
+    return Response.json({"app/1":id.toUpperCase(),"app/2":null,"app/3":"invalid"});
+  });
+  const api=itadClient(env,request,stats);
+  const mapped=await lookup([1,2,3,4],api,{cache,invalid,stats});
+  assert.deepEqual([...mapped],[[1,id]]);
+  assert.deepEqual([...invalid],[3]);
+  assert.deepEqual((await cache.read("mapping")).value,[[1,id]]);
+  assert.deepEqual(await lookup([1],api,{cache,stats}),mapped);
+  assert.deepEqual(calls,[["app/1","app/2","app/3","app/4"]]);
+  assert.deepEqual([stats.mappingHits,stats.mappingMisses],[1,4]);
+  assert.equal(api.group.signal.aborted,false);
+});
 
 for(const first of [401,429]){
   test("wishlist waits for started work without retrying after a 429, first status "+first,{timeout:5000},async()=>{

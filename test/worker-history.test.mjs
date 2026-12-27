@@ -1,0 +1,375 @@
+// Full managed export, synthetic runtime context and in-process sources.
+// No application session, history reader, or collector is passed to the Worker.
+import test from "node:test";
+import assert from "node:assert/strict";
+import worker from "../src/worker.mjs";
+import {vault} from "../src/vault.mjs";
+import {fixture,T,D,label,listing} from "./helpers/snapshot-application.mjs";
+import {id} from "./helpers/snapshot-fixture.mjs";
+
+const origin="https://fiction.invalid",slot=T-75*60000,day=label(slot),prior=label(slot-D);
+const names=["snapshot_status","daily_snapshot","daily_changes"];
+const [status,snap,changes]=names;
+const event=ms=>({scheduledTime:ms,cron:"45 0 * * *"});
+const pick=r=>r.items.find(v=>v.gameId===id(1));
+const settings={STEAM_ID64:"76561190000000000",STEAM_API_KEY:"fiction",ITAD_API_KEY:"fiction",
+  ITAD_CLIENT_ID:"fiction-client",ITAD_CLIENT_SECRET:"fiction-application"};
+
+function database(conn){
+  return {prepare(q){
+    const stmt=conn.prepare(q);
+    return {bind(...args){return {...stmt.bind(...args),async first(col){
+      const row=conn.sql.prepare(q).get(...args);
+      return col?row?.[col]??null:row??null;
+    }}}};
+  }};
+}
+async function site(t,{setup=true,expires=null}={}){
+  const f=fixture(t),{state}=f;
+  const ctx={access:{aud:"local-owner"}};
+  const env={DB:database(f.db),ACCESS_TEAM_DOMAIN:"fiction.cloudflareaccess.com",VAULT_KEY:"Fiction7".repeat(8),
+    ACCESS_AUD:ctx.access.aud,PUBLIC_ORIGIN:origin,HISTORY_MODE:"daily"};
+  const store=await vault(env);
+  const count=()=>state.calls.length;
+  const total=db=>db.sql.prepare("SELECT total_changes() AS n").get().n;
+  t.mock.method(Date,"now",()=>state.now);
+  t.mock.method(globalThis,"fetch",async(url,init)=>{
+    const path=new URL(url).pathname;
+    if(path==="/oauth/token/"){
+      state.calls.push(path);
+      return Response.json({access_token:"fiction-renewed",refresh_token:"fixture-rotation",expires_in:172800});
+    }
+    if(path==="/games/prices/v3"&&state.wait){
+      state.calls.push(path);
+      return new Response("",{status:429,headers:{"Retry-After":state.wait}});
+    }
+    return f.profile.request(url,init);
+  });
+  const post=(path,values)=>worker.fetch(new Request(origin+path,{method:"POST",
+    headers:{Origin:origin,"Content-Type":"application/x-www-form-urlencoded"},
+    body:new URLSearchParams(values)}),env,ctx);
+  async function save(values){
+    const r=await post("/save",values);
+    assert.equal(r.status,303);
+  }
+  if(setup){
+    await save(settings);
+    await store.write({access:"fiction-access",refresh:"fiction-refresh",expires,client:settings.ITAD_CLIENT_ID});
+  }
+  async function client(){
+    const conn=f.db.second(),binding={...env,DB:database(conn)};
+    let seq=0;
+    async function ask(method,params={},note=false){
+      const before=total(conn),calls=count();
+      const res=await worker.fetch(new Request(origin+"/mcp",{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({jsonrpc:"2.0",method,params,...(note?{}:{id:++seq})})}),binding,ctx);
+      assert.equal(res.status,note?202:200);
+      assert.equal(total(conn),before);
+      assert.equal(count(),calls);
+      if(note)return;
+      const reply=await res.json();
+      assert.equal(reply.id,seq);
+      return reply;
+    }
+    const init=await ask("initialize",{protocolVersion:"2025-06-18",capabilities:{},clientInfo:{name:"History reader",version:"1"}});
+    assert.equal(init.result.serverInfo.version,"1.5.0");
+    await ask("notifications/initialized",{},true);
+    const list=(await ask("tools/list")).result.tools;
+    assert(list.every(v=>v.annotations.readOnlyHint&&!v.annotations.destructiveHint));
+    return {list,call:(name,args={})=>ask("tools/call",{name,arguments:args})};
+  }
+  async function read(name,args){
+    const c=await client();
+    assert.deepEqual(c.list.slice(15).map(x=>x.name),names);
+    const {result,error}=await c.call(name,args);
+    assert(!error&&!result.isError,result?.content[0].text.slice(0,140));
+    assert.equal(result._meta["gameshelf/performance"].requests,0);
+    const r=result.structuredContent;
+    assert.deepEqual(r,JSON.parse(result.content[0].text));
+    assert.deepEqual([r.timeZone,r.market,r.currency],["Asia/Shanghai","CN","CNY"]);
+    return r;
+  }
+  const deliver=(at=slot)=>worker.scheduled(event(at),{...env,DB:database(f.db.second())},{});
+  async function publish(at,price){
+    f.set(at,[listing(price)]);
+    const v=await deliver(at);
+    assert.deepEqual([v.status,v.outcome],["complete","published"],JSON.stringify(v));
+  }
+  return {f,state,env,store,ctx,client,read,deliver,publish,post,save,count};
+}
+
+test("Worker history: disabled by default, fresh reads and read-only mode never bootstrap",async t=>{
+  const {state,env,store,client,read,deliver,count}=await site(t);
+  state.now=slot;
+  delete env.HISTORY_MODE;
+  const old=await client();
+  assert.equal(old.list.length,15);
+  for(const name of names)assert.equal((await old.call(name)).error.code,-32602);
+  for(const mode of [undefined,"off","read"]){
+    env.HISTORY_MODE=mode;
+    assert.equal((await deliver()).status,"disabled");
+  }
+  const available=await client();
+  assert.equal(available.list.length,18);
+  assert.deepEqual(available.list.slice(0,15),old.list);
+  assert.equal((await read(status)).schedule.status,"disabled");
+  assert.equal((await read(snap)).status,"missing");
+  assert.deepEqual((await read(changes)).items,[]);
+  assert.equal((await store.get("config")).historyRevision,undefined);
+  assert.equal(count(),0);
+});
+
+test("Worker history: two scheduled Beijing dates and four fresh managed clients",async t=>{
+  const {read,publish,env,count,deliver}=await site(t);
+  await publish(slot-D,40);
+  await publish(slot,20);
+  const n=count();
+  assert(n>0);
+  assert.equal((await deliver()).status,"complete");
+  const s=await read(status),a=await read(snap,{date:prior}),b=await read(snap,{date:day}),r=await read(changes);
+  assert.equal(s.schedule.status,"complete");
+  assert.equal(s.official.snapshotId,r.snapshotId);
+  assert.equal(b.snapshotId,r.snapshotId);
+  assert.equal(a.snapshotId,r.baselineSnapshotId);
+  assert.deepEqual([r.baselineDate,r.date,r.mode,r.daysApart],[prior,day,"adjacent",1]);
+  assert.deepEqual([pick(a).price.listedMinor,pick(b).price.listedMinor,pick(r).price.deltaMinor],[4000,2000,-2000]);
+  assert.equal(pick(r).purchaseBlocked,true);
+  env.HISTORY_MODE="read";
+  assert.equal((await read(status)).schedule.status,"disabled");
+  assert.equal((await read(changes)).baselineSnapshotId,a.snapshotId);
+  assert.equal((await deliver()).status,"disabled");
+  assert.equal(count(),n);
+  t.diagnostic(JSON.stringify({entry:"Worker.fetch",scheduled:true,days:[prior,day],tools:18,
+    calls:n,delta:pick(r).price.deltaMinor,referenceMatch:true,readWrites:0,readUpstream:0}));
+});
+
+test("Worker history: only the scheduled slot can create an archive",async t=>{
+  const {state,env,deliver,count,store,read}=await site(t);
+  state.now=slot-1;
+  assert.equal((await deliver()).status,"early");
+  assert.equal((await read(status)).schedule.status,"early");
+  state.now=slot;
+  assert.equal((await deliver(slot-D)).status,"expired");
+  assert.equal((await worker.scheduled({...event(slot),cron:"0 0 * * *"},env,{})).status,"invalid");
+  assert.equal((await deliver(slot-60000)).status,"invalid");
+  assert.equal((await read(status)).schedule.status,"due");
+  assert.equal((await store.get("config")).historyRevision,undefined);
+  assert.equal(count(),0);
+});
+
+test("Worker history: incomplete setup does not start acquisition",async t=>{
+  const {state,deliver,count,save,store}=await site(t,{setup:false});
+  state.now=slot;
+  assert.equal((await deliver()).status,"unconfigured");
+  await save(settings);
+  assert.equal((await deliver()).status,"unconfigured");
+  assert.equal((await store.get("config")).historyRevision,undefined);
+  assert.equal(count(),0);
+});
+
+test("Worker history: an empty day, partial attempt, and confirmed prices do not share a status",async t=>{
+  const {f,state,read,publish,count,deliver}=await site(t);
+  await publish(slot-D,40);
+  f.set(slot,[listing(18)],true);
+  assert.equal((await read(status)).status,"missing");
+  const retry=await deliver();
+  assert.deepEqual([retry.status,retry.outcome],["waiting","partial"]);
+  const s=await read(status);
+  assert.deepEqual([s.status,s.official,s.latestAttempt.complete],["partial",null,false]);
+  assert.equal((await read(snap,{view:"latest"})).status,"partial");
+  assert.deepEqual((await read(changes)).items,[]);
+  const n=count();
+  state.now=retry.retryAt-1;
+  assert.equal((await deliver()).status,"waiting");
+  assert.equal(count(),n);
+  f.set(retry.retryAt,[listing(24)]);
+  assert.equal((await deliver()).status,"complete");
+  const result=await read(changes);
+  assert.equal(result.daysApart,1);
+  assert.equal((await read(status)).attempts,2);
+  assert.equal(pick(await read(snap)).price.listedMinor,2400);
+});
+
+test("Worker history: the report at 09:00 respects a 901 second wait and recovers once",async t=>{
+  const {f,state,publish,deliver,count,read}=await site(t);
+  await publish(slot-D,30);
+  f.set(slot,[listing(18)]);
+  state.wait="901";
+  const wait=await deliver();
+  assert.deepEqual([wait.status,wait.retryAt],["waiting",slot+901000]);
+  const n=count();
+  state.now=slot+900000;
+  assert.equal((await deliver()).status,"waiting");
+  const s=await read(status);
+  assert.deepEqual([s.official,s.schedule.retryAt],[null,wait.retryAt]);
+  assert.deepEqual((await read(changes)).items,[]);
+  assert.equal(count(),n);
+  state.wait=null;
+  state.now=wait.retryAt;
+  assert.equal((await deliver()).status,"complete");
+  const requests=count();
+  assert.equal(pick(await read(changes)).price.deltaMinor,-1200);
+  assert.equal((await deliver()).status,"complete");
+  assert.equal(count(),requests);
+});
+
+test("Worker history: a provider hold continues past the next day's delivery",async t=>{
+  const {f,state,read,deliver,count}=await site(t);
+  f.set(slot-D,[listing(30)]);
+  state.wait="86401";
+  await deliver(slot-D);
+  const n=count();
+  f.set(slot,[listing(23)]);
+  state.wait=null;
+  const before=await deliver();
+  assert.deepEqual([before.status,before.retryAt],["waiting",slot+1000]);
+  assert.equal((await read(status)).official,null);
+  assert.equal(count(),n);
+  state.now+=1000;
+  assert.equal((await deliver()).status,"complete");
+  assert.equal((await read(changes)).mode,"no_baseline");
+});
+
+test("Worker history: normal refresh and a same-account save preserve adjacent references",async t=>{
+  const {publish,save,read,state,store}=await site(t,{expires:slot-1000});
+  await publish(slot-D,30);
+  const y=await read(snap),first=await store.get("config");
+  await save({STEAM_ID64:settings.STEAM_ID64});
+  const next=await store.get("config");
+  assert.notEqual(next.cacheRevision,first.cacheRevision);
+  assert.equal(next.historyRevision,first.historyRevision);
+  await publish(slot,27);
+  assert.equal(state.calls.filter(s=>s==="/oauth/token/").length,1);
+  const delta=await read(changes);
+  assert.equal(y.snapshotId,delta.baselineSnapshotId);
+  assert.equal(pick(delta).price.deltaMinor,-300);
+});
+
+test("Worker history: switching Steam IDs, including back while off, isolates calendars",async t=>{
+  const {publish,read,save,client,store,env}=await site(t);
+  await publish(slot-D,40);
+  const old=await read(snap,{limit:1});
+  assert(old.nextCursor);
+  const a=(await store.get("config")).historyRevision;
+  await save({STEAM_ID64:"76561190000000001"});
+  const b=(await store.get("config")).historyRevision;
+  assert.notEqual(b,a);
+  assert.equal((await read(snap)).status,"missing");
+  assert.equal((await (await client()).call(snap,{limit:1,cursor:old.nextCursor})).result.isError,true);
+  await publish(slot,18);
+  assert.equal((await read(changes)).mode,"no_baseline");
+  assert.equal((await read(snap,{date:prior})).status,"missing");
+  env.HISTORY_MODE="off";
+  await save({STEAM_ID64:settings.STEAM_ID64});
+  env.HISTORY_MODE="read";
+  assert(![a,b].includes((await store.get("config")).historyRevision));
+  for(const date of [prior,day])assert.equal((await read(snap,{date})).status,"missing");
+});
+
+test("Worker history: a newly connected ITAD account starts an independent date range",async t=>{
+  const {publish,read,store,env,ctx,post}=await site(t);
+  await publish(slot-D,40);
+  const initial=(await store.get("config")).historyRevision;
+  // A normal successful setup in the same synthetic host. Never navigate
+  // to the provider. Its response is generated by the fixture above.
+  const start=await post("/itad/start",{});
+  assert.equal(start.status,303);
+  const state=new URL(start.headers.get("Location")).searchParams.get("state");
+  const back=new URL("/itad/callback",origin);
+  back.searchParams.set("state",state);
+  back.searchParams.set("code","fiction-confirmation");
+  const cookie=start.headers.get("Set-Cookie").split(";")[0];
+  const done=await worker.fetch(new Request(back,{headers:{Cookie:cookie}}),env,ctx);
+  assert.equal(done.status,303);
+  assert.notEqual((await store.get("config")).historyRevision,initial);
+  assert.equal((await read(snap)).status,"missing");
+  await publish(slot,20);
+  assert.equal((await read(changes)).mode,"no_baseline");
+});
+
+test("Worker history: complete source with no quote is not a sale ending",async t=>{
+  const {f,publish,deliver,read}=await site(t);
+  await publish(slot-D,40);
+  f.set(slot,[]);
+  assert.equal((await deliver()).status,"complete");
+  const row=pick(await read(snap));
+  assert.deepEqual([row.coverage,row.price,row.reminder,row.purchaseBlocked],["no_offers",null,null,true]);
+  assert(!pick(await read(changes)));
+});
+
+test("Worker history: fresh clients follow all cursors and separate price from holding",async t=>{
+  const {state,publish,read}=await site(t);
+  await publish(slot-D,40);
+  state.library=[1];
+  await publish(slot,20);
+  const a=await read(snap,{limit:1});
+  const b=await read(snap,{limit:1,cursor:a.nextCursor});
+  assert.deepEqual([a.snapshotId,!!a.nextCursor,b.nextCursor],[b.snapshotId,true,null]);
+  assert.equal(new Set([...a.items,...b.items].map(x=>x.gameId)).size,2);
+  const first=pick(await read(changes));
+  assert(first.labels.includes("ownership_changed"));
+  assert.deepEqual([first.price.deltaMinor,first.purchaseBlocked,first.reminder],[-2000,true,null]);
+});
+
+test("Worker history: gap after a skipped slot cannot assert a daily cut",async t=>{
+  const {publish,read}=await site(t);
+  await publish(slot-2*D,40);
+  await publish(slot,20);
+  const v=await read(changes);
+  assert.deepEqual([v.mode,v.daysApart,v.counts.priceDrops],["gap",2,0]);
+  assert.equal((await read(snap,{date:prior})).status,"missing");
+});
+
+test("Worker history: simultaneous deliveries share one first publication",async t=>{
+  const {f,deliver,read,count}=await site(t);
+  f.set(slot,[listing(20)]);
+  const both=await Promise.all([deliver(),deliver()]);
+  assert(both.some(v=>v.status==="complete"));
+  const result=await read(status);
+  assert.equal(result.attempts,1);
+  assert.equal(result.schedule.attempts,1);
+  assert.equal(result.official.complete,true);
+  assert.equal(count(),7);
+});
+
+test("Worker history: a delayed delivery that spans midnight cannot fill either day",async t=>{
+  const {f,state,deliver,read}=await site(t);
+  const midnight=Date.parse(day+"T00:00:00+08:00")+D;
+  f.set(midnight-60000,[listing(18)]);
+  state.finish=midnight+60000;
+  await deliver();
+  assert.equal(state.now,midnight+60000);
+  for(const date of [day,label(slot+D)]){
+    const result=await read(changes,{date});
+    assert.equal(result.official,null);
+    assert.deepEqual(result.items,[]);
+  }
+  assert.equal((await deliver()).status,"expired");
+});
+
+test("Worker history: a read-only installation stops showing the oldest date at Beijing midnight",async t=>{
+  const {state,env,publish,read}=await site(t);
+  await publish(slot,17);
+  env.HISTORY_MODE="read";
+  state.now=Date.parse(day+"T00:00:00+08:00")+30*D-1;
+  assert.equal(pick(await read(snap,{date:day})).price.listedMinor,1700);
+  state.now++;
+  const old=await read(snap,{date:day});
+  assert.deepEqual([old.status,old.official,old.items],["expired",null,[]]);
+});
+
+test("Worker history: an earlier standalone calendar is not assigned to the current owner",async t=>{
+  const {f,state,store,client,deliver,count}=await site(t);
+  const local=await f.start();
+  await f.prior(local);
+  const n=count();
+  state.now=slot;
+  const c=await client();
+  assert.equal(c.list.length,18);
+  const response=await c.call(snap,{date:prior});
+  assert(response.result.isError);
+  assert.match(response.result.content[0].text,/profile unavailable/);
+  assert.equal((await deliver()).status,"unconfirmed");
+  assert.equal((await store.get("config")).historyRevision,undefined);
+  assert.equal(count(),n);
+});

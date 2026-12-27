@@ -1,0 +1,5 @@
+{
+  "historyTools": true,
+  "scheduleEnabled": false,
+  "cron": "45 0 * * *"
+}

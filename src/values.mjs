@@ -38,13 +38,26 @@ function httpDate(value,now){
   return date.toUTCString()===value?date.getTime():NaN;
 }
 
-export function retryAfter(response,now=Date.now()){
+// Parse once per consumer. Display/diagnostic limits do not authorize a retry.
+const hintLimit=86400;
+function retryDelayMs(response,now){
   const value=response.headers?.get?.("Retry-After")?.trim();
   if(!value)return;
-  const max=86400;
-  if(/^\d+$/.test(value))return Math.min(Number(value),max);
+  if(/^\d+$/.test(value))return Number(value)*1000;
   const date=httpDate(value,now);
-  if(date>now)return Math.min(Math.ceil((date-now)/1000),max);
+  if(date>now)return date-now;
+}
+
+export function retryAfter(response,now=Date.now()){
+  const delay=retryDelayMs(response,now);
+  if(delay!==undefined)return Math.min(Math.ceil(delay/1000),hintLimit);
+}
+
+// Keep whole-second rounding for existing short waits. Longer HTTP dates
+// already identify an exact instant. The host checks calendar range before use.
+export function retryDeadline(response,now){
+  const delay=retryDelayMs(response,now);
+  if(delay>0)return now+(delay>hintLimit*1000?delay:Math.ceil(delay/1000)*1000);
 }
 
 export class ProviderError extends Error {

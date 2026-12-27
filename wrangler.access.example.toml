@@ -1,9 +1,13 @@
+# No schedule by default. For managed enable/disable see history.example.env.
+# Keep both dispatch markers in the private template. Do not mix with manual triggers.
 name = "gameshelf-mcp"
 main = "src/worker.mjs"
 compatibility_date = "2025-10-01"
 workers_dev = false
 preview_urls = false
 [vars]
+# GameShelf history settings (managed by dispatch)
+# HISTORY_MODE = "read" # Optional runtime-only setting without .env.history.
 ACCESS_TEAM_DOMAIN = "your-team.cloudflareaccess.com"
 ACCESS_AUD = "replace-with-app-audience"
 PUBLIC_ORIGIN = "https://gameshelf.example.org"
@@ -11,3 +15,7 @@ PUBLIC_ORIGIN = "https://gameshelf.example.org"
 binding = "DB"
 database_name = "gameshelf-private"
 database_id = "replace-with-d1-id"
+
+# With a reviewed .env.history the renderer writes [triggers] and crons here.
+# Daily appends "45 0 * * *" to the confirmed unrelated list. Off/read omit that slot.
+# GameShelf trigger list (managed by dispatch)

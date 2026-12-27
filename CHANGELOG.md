@@ -1,3 +1,19 @@
+# GameShelf MCP 1.5.0
+
+### English
+
+- A managed site can add three read-only MCP tools to the original 15 with `HISTORY_MODE=read` or `daily`. Use `snapshot_status` to check readiness, `daily_snapshot` for a dated inventory and `daily_changes` for comparison and expiry reminders. Default, legacy and stdio clients keep their 15 tools.
+- Keep the first complete publication for each account revision and Beijing day. Preserve later observations separately. The window spans 30 Beijing dates. Paid ITAD CN offers use integer CNY fen. Report missing quotes, uncertain terms, ownership and purchase eligibility separately.
+- The Worker now exports a scheduled handler. Only `daily` admits the matching event. Deployments leave schedules untouched by default. A reviewed list can manage just the 08:45 Beijing slot across both templates and generated settings. Eligible daily deliveries retire verified expired packages. Managed scheduling enables bounded recovery. Provider waits can exceed the 24-hour client hint. Re-delivery reuses durable attempts. A fresh grant or account switch retires the previous revision.
+- See the [upgrade and recovery guide](docs/history-release.md) before changing an existing installation. Rehearse on an isolated SQLite copy. Preserve the vault key, review imported revision sequences and expect unknown attribution for older nonempty libraries without mapping evidence. OAuth lifetimes and permissions are unchanged.
+
+### 中文
+
+- 原 15 个工具保持兼容。托管站点设置 `HISTORY_MODE=read` 或 `daily` 后增加三个只读工具。`snapshot_status` 查看采集状态，`daily_snapshot` 查询指定日期，`daily_changes` 比较两日并列出临期提醒。默认 Worker、旧版传输和 stdio 仍为 15 个工具。
+- 按账户修订和北京时间保存首次完整发布的日价，后续采样独立保留。可查询含今天在内的 30 个北京自然日。ITAD 国区付费报价用 CNY 整数分。区分报价缺失、条件不明、持有和购买资格。
+- Worker 新增定时处理器。仅 `daily` 模式接收匹配事件，默认不改已有 Cron。两份模板和生成配置可按核对后的清单管理北京时间 08:45 采集，开启有界恢复。有效日采集自动回收已确认的过期历史包。重投复用已保存的任务状态，实际等待可超过客户端 24 小时提示上限。换号或重新授权会隔离旧修订。
+- 升级前阅读[升级与恢复指南](docs/history-release.zh-CN.md)，在隔离的 SQLite 副本中预检导入的修订序号。保留原保险库密钥。旧非空库缺少应用轨迹时，持有变化归因可能未知。OAuth 有效期和授权范围保持原样。
+
 # GameShelf MCP 1.4.1
 
 - Fixed a race between ITAD token refresh and a failed lookup. If a required lookup fails, GameShelf stops scheduling new work, finishes any token exchange and releases the lock before returning the first error. A late 401 no longer triggers a retry after a required request hits a rate limit.

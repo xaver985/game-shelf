@@ -10,7 +10,12 @@ import {gameInfo} from "./deal-cache.mjs";
 import {giveaways,normalizeOffers,matchesOffer,storeLows,withinWindow} from "./promotions.mjs";
 import {itadClient,lookup,priceTable} from "./itad.mjs";
 import {mapTwo,measureRequests,together} from "./requests.mjs";
-import {tools} from "./tools.mjs";
+import {tools,historyTools} from "./tools.mjs";
+import {HistoryError,validHistoryQuery} from "./snapshot-tools.mjs";
+
+// Only the managed host passes a bound reader. Keep discovery and dispatch
+// in lockstep. Neither environment strings nor RPC arguments enable it.
+const catalog=reader=>typeof reader==="function"?[...tools,...historyTools]:tools;
 
 export {tools};
 const source = "IsThereAnyDeal • https://isthereanydeal.com/";
@@ -21,14 +26,18 @@ function gameId(x){
   return id.toLowerCase();
 }
 
-export async function run(name,a,env,send=fetch,metrics){
+export async function run(name,a,env,send=fetch,metrics,reader){
   const call=measureRequests(send);
-  try{return await dispatch(name,a,env,call.request,call.stats);}
+  try{return await dispatch(name,a,env,call.request,call.stats,reader);}
   finally{if(metrics)Object.assign(metrics,call.snapshot());}
 }
 
-async function dispatch(name,a,env,send,stats){
-  const def=tools.find(t=>t.name===name);
+async function dispatch(name,a,env,send,stats,reader){
+  const def=catalog(reader).find(t=>t.name===name);
+  if(historyTools.includes(def)){
+    if(!validHistoryQuery(def,a))throw new HistoryError("Invalid history arguments. Use a Beijing date, supported scope and matching page options.");
+    return reader(name,a);
+  }
   check(def && record(a) && Object.keys(a).every(k=>Object.hasOwn(def.inputSchema.properties,k)));
   const {country="CN",offset=0,limit=20,minCut=1,includeOwned=false,appIds}=a;
   check(typeof country==="string" && /^[a-z]{2}$/i.test(country));
@@ -162,7 +171,7 @@ async function dispatch(name,a,env,send,stats){
 // Keep diagnostics separate from the raw exception. Routes are static
 // application paths without query strings, credentials or response bodies.
 export const providerRoute=error=>error instanceof ProviderError?error.route:undefined;
-export async function rpc(q,env,send=fetch){
+export async function rpc(q,env,send=fetch,reader){
   const id=q?.id??null;
   const error=(code,message)=>({jsonrpc:"2.0",id,error:{code,message}});
   const ok=result=>({jsonrpc:"2.0",id,result});
@@ -175,14 +184,19 @@ export async function rpc(q,env,send=fetch){
         capabilities:{tools:{}},serverInfo:{name:"gameshelf-mcp",version}});
     }
     case "ping": return ok({});
-    case "tools/list": return ok({tools});
+    case "tools/list": return ok({tools:catalog(reader)});
     case "tools/call":{
-      if(!tools.some(t=>t.name===q.params?.name))return error(-32602,"Unknown tool");
+      const def=catalog(reader).find(t=>t.name===q.params?.name);
+      if(!def)return error(-32602,"Unknown tool");
+      const archived=historyTools.includes(def);
       const metrics={},_meta={"gameshelf/performance":metrics};
       try{
-        const data=await run(q.params.name,q.params.arguments??{},env,send,metrics);
-        return ok({content:[{type:"text",text:JSON.stringify(data)}],_meta});
+        const args=archived&&q.params.arguments===null?null:q.params.arguments??{};
+        const data=await run(q.params.name,args,env,send,metrics,reader);
+        return ok({content:[{type:"text",text:JSON.stringify(data)}],...(archived?{structuredContent:data}:{}),_meta});
       }catch(e){
+        if(archived)return ok({isError:true,content:[{type:"text",text:e instanceof HistoryError?
+          e.message:"History could not be verified. Restart from the first page."}],_meta});
         const message=/^(Set STEAM_ID64|Set STEAM_API_KEY|Steam recent playtime unavailable|Steam library unavailable: check key and privacy|Steam wishlist unavailable: check visibility or empty response|ITAD login required: run npm run login|ITAD authorization unavailable|ITAD token store busy|Set ITAD_CLIENT_ID and ITAD_CLIENT_SECRET|Invalid arguments|Steam list too large|Wishlist too large|Set ITAD_API_KEY|Authorize ITAD first)$/.test(e.message)||e instanceof ProviderError?e.message:"Provider response unavailable or unexpected";
         const route=providerRoute(e);
         if(route)_meta["gameshelf/route"]=route;

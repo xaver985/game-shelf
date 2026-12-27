@@ -4,7 +4,7 @@
 
 GameShelf 是一个自托管的 MCP 服务器。它能在一次对话里帮你查 Steam 游戏库、对照 [IsThereAnyDeal](https://isthereanydeal.com/)（ITAD）收藏，再从两份愿望单里找出值得关注的折扣。
 
-每个实例只供一人使用。所有工具都只读，不会修改你的收藏或愿望单，也不会下单。
+每个实例只供一人使用。1.5.0 默认提供 15 个只读工具，托管 Worker 显式开启历史后共 18 个。工具不会修改你的收藏或愿望单，也不会下单。
 
 ## 可以这样问
 
@@ -35,7 +35,7 @@ MCP 客户端和 ITAD 应用各有一个回调地址。下表以 `games.example.
 | 配置页显示的 `https://games.example.org/itad/callback` | ITAD 应用的回调地址 |
 | `https://games.example.org/mcp` | ChatGPT 或其他 MCP 客户端的服务器地址 |
 
-已有实例请参阅[部署与升级说明](ACCESS.md)。升级到 1.4.1 可以沿用原 D1、`VAULT_KEY` 和 ITAD 授权范围。请单独备份原密钥，换一把新密钥会导致旧数据无法解密。
+已有实例请先阅读[升级预检与回滚](docs/history-release.zh-CN.md)和[部署说明](ACCESS.md)。保留原 D1、`VAULT_KEY` 和 ITAD 权限，单独备份密钥。更换密钥会导致原数据无法解密。
 
 ### 在电脑上运行
 
@@ -54,7 +54,7 @@ MCP 客户端和 ITAD 应用各有一个回调地址。下表以 `games.example.
 
 在 MCP 客户端中，将工作目录设为项目根目录，启动命令填 `node`，参数依次填 `--env-file-if-exists=.env` 和 `src/stdio.mjs`。也可以在终端运行 `npm start --silent`。程序启动后会等待客户端从标准输入发送请求。
 
-## 15 个工具怎么用
+## 工具说明
 
 在聊天客户端里可以直接提问。如果你想自己调用工具，表中的 JSON 就是请求参数。默认查中国区（`CN`），价格保留商店的原币种。
 
@@ -137,11 +137,29 @@ MCP 客户端和 ITAD 应用各有一个回调地址。下表以 `games.example.
 
 同一款游戏在 ITAD 里可能有多份副本，也可能没有副本记录。副本查询不会返回私人备注或标签。
 
+### 在托管 Worker 查询每日历史
+
+可以问：“相对上一个正式采集日，哪些商品确实降价了？请把持有变化、限时提醒和证据不足分开列出。”新客户端可直接读取已保存的日期，无需此前的对话。默认托管 Worker、旧版 Worker 和 stdio 保留 15 个工具。托管站点用服务端配置 `HISTORY_MODE=read` 在 Access 验证后增加三个只读工具。`HISTORY_MODE=daily` 还允许处理指定的 Cron 事件。单独设置模式不会改变触发器。实际能力以当前连接的 `tools/list` 为准。所有工具只读，不能启动采集、换号或调度。
+
+| 要查什么 | 工具 | 参数示例 |
+|---|---|---|
+| 今天是否可用，实际采样时刻、来源覆盖、正式结果、末轮和等待状态 | `snapshot_status` | `{}` |
+| 当天各店报价、商品条件和无报价游戏 | `daily_snapshot` | `{"scope":"paid","view":"official","limit":20}` |
+| 相对最近一个更早正式日的差异和临期提醒 | `daily_changes` | `{"view":"official","limit":20}` |
+
+1. 先查 `snapshot_status`。省略 `date` 默认取北京时间今天。回看时传入 `YYYY-MM-DD`，限今天和之前 29 个北京自然日。三个工具只覆盖 ITAD 国区付费商品，金额均为 CNY 整数分。Steam 商店直查、GOG 直查和 Epic 不在覆盖范围内。`scope: "giveaway"` 返回 `disabled`。原 `price_history` 的市场和 UTC 日期口径不变。
+2. 分开看正式结果 `official`、末轮 `latestAttempt` 与任务 `schedule`。首个通过完整校验并成功发布的结果锁定日价。完整空列表为 `empty`，已有商品但来源明确无报价为 `no_offers`。缺失、部分和失败分别为 `missing`、`partial`、`failed`。采集中可能为 `running`，限流后可能仍在 `waiting`，查看 `retryAt`。迟到、失败或补采不会改写正式日价。默认视图不拿昨天的价格填今天。两个分页工具传 `latest` 可查看末轮。
+3. 对两个日期分别调用 `daily_snapshot`，把各自的 `snapshotId` 与 `daily_changes` 的 `snapshotId`、`baselineSnapshotId` 配对。只有 `adjacent` 可以按相邻自然日解释。`gap` 仅比较间隔观测，`no_baseline` 不能证明新出现优惠。过期日期不可读。即使一页较短也要继续，把 `nextCursor` 原样传入 `cursor`，其余参数和工具不变，直到游标为 null。每页 1 至 20 项。结果变更、跨北京午夜或经过 15 分钟后，丢弃旧页并从头读取。
+4. 漏价、跨午夜采集或匹配不明都不能证明免费或优惠结束。结合 `sourceCoverage`、`historyCoverage`、报价可比性和消息解释。旧包未登记时历史覆盖保持未知，核验后才可补登记。即使价格证据完整，旧版非空 Steam 库缺少应用轨迹时，库变化归因仍可能未知。同期有独立依据的收藏或订阅变化仍可列出。单纯目录改指不能认定为持有变化。
+5. 标价差 `price.deltaMinor` 与含税费差 `price.totalDeltaMinor` 分开看，负数表示降低。核对店铺、版次、平台、激活、券码、许可和续费条件。临期提醒也可能来自未变价的商品。`not_found` 只能表示未发现。本体、订阅或未兑换副本都不能证明拥有所有版次和 DLC。缺少独立校验时，购买资格保持未知或受阻。历史页不能确认当前可购，购买前仍需核实。
+
+[Worker 模式、升级预检与回滚](docs/history-release.zh-CN.md) · [离线夹具配置](history.example.json)。历史功能和 Cron 默认关闭。获准后按[部署清单](history.example.env)管理 08:45 定时采集，启用有界等待，并回收当前修订中超过 30 个北京自然日窗口的已确认记录。停采时仍须完整保留其他任务。可运行 `node --test test/worker-history.test.mjs` 离线预演。获准上线后，先核对 D1 结构、单用户 Access 和已保存的 Steam、ITAD 设置。首次符合条件的事件可以建立新的账户修订。可选北京时间 08:45 采集，不能保证 09:00 前发布。切换模式后请重新连接客户端。
+
 ## 常见问题
 
 **可以用中文名查游戏吗？** 可以。比如输入“星露谷物语”或“《星露谷物語》”都能查找 Stardew Valley。名称搜索和查重会处理书名号与全角数字。对于[译名表](src/title-aliases.mjs)收录的名称，必要时还会向 Steam 和 ITAD 补查一次英文名。`aliasMatch` 表示英文名完全匹配。若补查失败，已有结果会标记 `aliasUnavailable`。未收录的译名仍可尝试原名或 Steam App ID。例如，用 `check_ownership` 查询 `{"appIds":[413150]}` 就能直接核对《星露谷物语》的记录。搜索为空不能证明没有买过。
 
-**为什么看不到 `giveaways`？** 1.4.1 的 `tools/list` 应返回 15 个工具。先确认客户端连到升级后的服务，再刷新工具列表。刷新后可能要等一会儿。
+**为什么看不到 `giveaways`？** 1.5.0 的 15 个基础工具包含限免查询。先确认客户端连到升级后的服务，再刷新工具列表。刷新后可能要等一会儿。
 
 **为什么这一页为空，却还有下一页？** `waitlist_deals` 先取一页再筛选。`wishlist_deals` 先把符合价格条件的游戏排序，再逐页检查评分等详情。每次最多检查 20 款的详情。只要 `nextOffset` 不是 `null`，就可以把它作为下一次的 `offset`，其余筛选条件保持不变。翻阅 `wishlist_deals` 时建议同时传回 `snapshotId`。如果收到 `restartRequired`，请去掉 `offset` 和 `snapshotId` 重新查询。旧客户端仍可只传 `offset`，但这样无法检查翻页期间清单是否发生变化。
 
@@ -181,6 +199,34 @@ ITAD 限流时，错误文本会包含 `ITAD HTTP 429`。如果 ITAD 提供了�
 <summary>检查连接与本地授权</summary>
 
 - `npm test` 使用模拟数据，运行测试不需要账号或安装 npm 依赖。浏览器测试需要 Google Chrome，Linux 上的命令名为 `google-chrome`。
+- 在本地依次安装迁移到 `0005_staging_guards.sql` 后，`stageEvidence` 会先登记加密引用，再暂存分块。新会话用 `listEvidence` 并设置 `limit: 1` 可以查看最新登记的一轮，其中可能包含失败或未完成的记录。分页按登记序号倒序，每页 1 至 20 条。续查时沿用相同的范围、北京日和页大小，传入 `nextCursor`。新登记的轮次要刷新首屏才能看到。已登记轮次的暂存状态会随写入进度变化。
+- 升级时先暂停本地写入。0005 会保护已登记、待确认的包，防止其他客户端替换清单或改动身份字段。即使沿用旧版入口，保留尝试行、写入分块和确认就绪时也都要符合数据库中的活动修订。安装中断时，先完成迁移再恢复使用。原有数据会保留，读取时仍需校验。
+- `readEvidence` 会重新核验单轮整包并判断候选资格。写全分块后、确认前中断的包可只读核验，结果标为 `ready: false`。要完成暂存，需显式调用 `recoverEvidence` 或用原包重试。缺块时必须提供原始密文。这些操作都不会改写正式快照。换号后旧引用和游标失效。未登记的旧包仍需原始采集 ID 和封装指纹。列表为空时，历史覆盖情况仍然未知。
+- 本地历史访问统一使用 `snapshotHistory(db, {scope, key, account, clock})`。它的 `official`、`list`、`read`、`recover`、`stage` 和 `publish` 会核对实时账户，只接受含今天在内的最近 30 个北京自然日。时钟由宿主提供，默认用 `Date.now`。过期日期即使没有登记也返回 `expired`。从底层接口切换时，分页要从第一页重新开始，保留期内的原单轮引用仍可用。底层接口未实施保留期，只供内部使用，切换前须停止旧写入方。
+- 本地只读比较使用 `src/snapshot-history-compare.mjs` 中的 `compareSnapshotHistory(db, authority, {date})`，沿用上述可信范围、密钥、账户回调和时钟。传入今天的北京日期，默认比较今天和昨天的正式记录。指定更早的 `baselineDate` 可查看间隔观测。登记顺序和迟到的早期采样都不能改变正式记录。
+- 使用 `view: "latest"` 检查最新一轮，选填的 `reference` 必须仍指向该轮。同日采样和完成时间均严格更早的可信记录可排除无依据的结论，例如最新报价丢失了续费金额。这些记录不能提供跨日基价或增加连续天数。此处不判定最终购买资格。
+- 每次比较都从首屏开始，`limit` 为每页 1 至 20 条。缺少正式记录、索引不完整、冲突、过期、换号或读取未确认时只返回状态。今日登记超过 64 轮或两日核验的快照编码合计超过 24 MiB 时返回 `partial`。即使成功也保留 `coverage: "unknown"`，旧库仍可能存在未登记的包。
+- 离线分层入口为 `src/snapshot-assessment.mjs` 的 `assessSnapshots(current, history, {scope, reportAt, view, historyCoverage, checks})`。传入采集器原对象、独立指定的账户范围和毫秒时刻。默认查看本次尝试，`view: "official"` 查看当日首份完整记录。仅在可信的封闭合成样本中明确设置 `historyCoverage: "confirmed"`，默认值为 `"unknown"`。缺失、过期或矛盾的基线仍会阻止比较。
+- `report.sourceCoverage` 表示本次请求覆盖，`games[].coverage` 区分来源无报价、缺行和部分结果。逐报价的 `price.deltaMinor` 仅比较同店同版同条件、已确认覆盖的 CNY 标价，`totalDeltaMinor` 还要求两侧已知含税与额外费用。间隔观测单列。报价和到期提醒均不能证明可买。
+- `ownership.game` 记录游戏级证据，`not_found` 表示未查到。收藏、订阅、未兑换或存在已兑换副本均不能证明当前账户拥有整套商品。确切版次关系见 `ownership.relation`。只有 `eligibility.status === "eligible"` 才表示合成验证条件齐备。未明确的状态都保留 `purchaseBlocked: true`。
+- `checks` 只供可信的本地模拟，示例见 `test/snapshot-assessment.test.mjs`。每条绑定 scope、observedAt、finishedAt、gameId、完整 offer 与失效毫秒 validUntil。一次完整确认需同时有当前商品明确未持有、明确的税费及地区、平台、激活、许可、续期、优惠和前置条件全部通过。不能拼接残缺记录。未接入真实订单或店铺账户。
+- 同一个历史读取模块的 `assessSnapshotHistory(db, authority, {date, view})` 沿用正式引用和分页核验。数据库无法证明旧包都已登记，历史覆盖仍未知，分层结果不输出确定价差或可购结论。保留具备完整商品依据且未被否决的店铺期限。原 `compareSnapshotHistory` 仍供日价观测，其旧筛选标记不能授权购买。
+- 使用 `previewSnapshotRetention(db, authority, {limit, cursor})` 可只读盘点整个本地数据库。每页最多 100 项，分别统计正式引用和证据登记，同一数据包只计一次。扫描中断或返回 `restart_required` 时，丢弃已累计的分页结果，从头重查。预览涉及不同账户的存储元数据，不能验证密文或授权删除，不会移除任何记录。
+- 历史库按账户修订、来源、市场、币种、分组、范围版本和北京自然日保留唯一正式引用。首个通过校验并成功提交的包成为当天的正式记录。新会话可以按日读取并核验整包，引用损坏时会报错。托管站点在加密设置中保存不透明修订。Worker 只有在启用后收到合规的定时事件才会采集和发布。MCP 查询不会启动采集。
+- 本地宿主使用 `src/snapshot-application.mjs` 的 `snapshotApplication(db, {key, clock})`。仅用本地测试库和虚构数据源。以 `newSnapshotProfile({env, request})` 建立配置，`await app.create(profile)` 成功返回 `status: "ok"` 和 `session`。宿主随可信配置保留不透明修订，重开使用只读的 `await app.open(profile)`。普通刷新沿用原修订。换号或重新授权后无法确认身份连续时，调用 `await session.switchAccount(newSnapshotProfile(source))` 并改用返回的新会话。切回原账号也要分配新修订。
+- `await session.collect()` 完成一次采集、加密、登记、回读和条件发布。`published` 固定首份完整日价，`additional` 保留另一轮，`partial`、`failed` 和 `cross_midnight` 仅记录诊断。通过 `session.list({date})`、`session.read({date, reference})` 和 `session.official({date})` 读取各轮或正式记录。重采产生独立轮次。跨午夜混采归入开始日，不能成为正式日价。
+- `session.report()` 默认比较今天和昨天的正式记录。`{view: "latest"}` 查看最新观测，`baselineDate` 可选保留期内更早的日期。缺正式记录时返回 `missing`，今天已有登记但没有正式价，或最新视图遇到未完成的末轮时返回 `partial`。读取会核对两天的正式引用和逐页登记，每天最多 64 轮，合计不超过 24 MiB。`inventory` 分列完整、部分和失败轮次。确认历史覆盖仅表示这两天的已存证据核对完成。报价来源覆盖和持有另行判断。可选的宿主函数 `subscriptions(scope)` 与 `checks(scope)` 提供本地证据，报告参数不能授予购买许可。
+- 任一日期有无法归属的旧包，应用将历史覆盖标为未知，不输出行动提醒、确定价差或购买许可，仍可查看原始期限。旧包没有账户索引时，保守判断可能影响同日的其他配置。仅在掌握原采集标识和封装指纹后，显式调用 `session.register({date, attemptId, envelopeId})` 核验并关联原包。补登记不替换正式日价，报告也不会自行补登记。原兼容读取接口沿用各自原有的覆盖规则。
+- 首次发布时，D1 会在执行写入语句时核对北京日期，即使调用方传入了时钟也一样。午夜后重试可以确认昨天已提交的记录，不能补发昨天缺失的记录。账户修订变更若返回 `unconfirmed`，请保留原来的 `previous` 和 `next` 重试。只有最近一次变更的前后修订都匹配才会返回 `already_active`。仅首次初始化的前任为 `null`。
+- 使用 Node 24 和已安装的 Wrangler 开发依赖。等 `npm test` 结束后，按下面的顺序逐条运行。每次都使用新的临时目录、隔离的 HOME 和脚本绝对路径。测试只用合成数据和本地临时 D1。
+  - `node test/local/snapshot-migrations.mjs` 验证两条建库路径，以及完整包和中断写入的旧库升级。
+  - `node test/local/snapshot-d1.mjs 524288` 和 `node test/local/snapshot-d1.mjs 262144` 验证暂存、重试和回读。
+  - `node test/local/snapshot-publication.mjs` 验证两个客户端竞争、响应丢失、账户切换和重开后按日读取。
+  - `node test/local/snapshot-workerd.mjs` 在独立的本地 workerd 实例内分别执行发布和冷启动读取。
+  - `node test/local/snapshot-evidence.mjs` 用两个本地 D1 客户端检查登记、翻页和中断恢复。
+  - `node test/local/snapshot-evidence-workerd.mjs` 在全新的本地实例中重开两轮记录。
+  - `node test/local/snapshot-history-compare.mjs` 在临时 D1 中预置合成的昨日正式引用，用第二个本地绑定验证比较结果。
+  - `node test/local/snapshot-assessment.mjs` 在临时 D1 中核验分层结果、未登记包、分页及账户隔离。
 - `npm run smoke` 实测《传送门 2》的报价。`npm run smoke -- --research` 还会检查名称搜索、限免、订阅服务、各店史低和价格历史。配齐账号后可运行 `npm run smoke -- --research --steam --personal`。这会读取完整个人列表，终端只显示检查状态。`NO SAMPLE` 表示接口已连通，但这次没有可供验证的记录。
 - `steamSearchAvailable: false` 表示 Steam 商店搜索暂时不可用。`storesAvailable: false` 表示未能取得商店报价。只需要 ID 时可在 `search_games` 中传入 `includeStores: false`。
 - 本地登录助手使用 PKCE。ITAD 签发刷新令牌后，程序会在请求时按需续期，收到 401 时最多重试一次。授权撤销或出现 `invalid_grant` 时重新登录。遇到 ITAD 403 时检查读取权限。从 0.1.0 升级的用户需重新登录一次。

@@ -127,6 +127,10 @@ export async function searchCatalog(query,limit,country,{api,send}) {
 async function pendingCopies(api){
   const copies=await api("/collection/copies/v1",undefined,false,{optional:true,timeout:5000}).catch(()=>null);
   if(!Array.isArray(copies))return null;
+  return indexCopies(copies);
+}
+
+export function indexCopies(copies){
   const counts=new Map(),invalid=new Set();
   let unidentified=false;
   for(const copy of copies){

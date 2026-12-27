@@ -9,3 +9,4 @@ node_modules/
 wrangler.access.toml
 
 .gameshelf.deploy.json
+.gameshelf.history.toml
