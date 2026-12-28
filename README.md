@@ -4,7 +4,7 @@
 
 GameShelf is a self-hosted MCP server for Steam and [IsThereAnyDeal](https://isthereanydeal.com/) (ITAD). Before you buy a game on sale, you can ask your MCP client whether you already own it, how today's price compares with past sales and what else on your wishlists fits your budget.
 
-Each instance serves one person. Version 1.5.0 offers 15 read-only tools by default and 18 with history enabled on a managed Worker. They can't place orders or change your lists.
+Each instance serves one person. Version 1.5.1 offers 15 read-only tools by default and 18 with history enabled on a managed Worker. They can't place orders or change your lists.
 
 ## Questions to try
 
@@ -160,7 +160,7 @@ Ask “What changed since the previous official Beijing day? Separate confirmed 
 
 **Can I search in Chinese?** Yes. For example, `星露谷物语` and `《星露谷物語》` both search for Stardew Valley. Both title tools handle Chinese title marks and full-width digits. For names on the [alias list](src/title-aliases.mjs), they can also send one English search to Steam and ITAD. `aliasMatch` marks an exact match on the English name. If the extra lookup fails, `aliasUnavailable` flags any results that came from the first search alone. If a translation isn't listed, try the original title or pass `{"appIds":[413150]}` to `check_ownership` for Stardew Valley. An empty search leaves ownership unknown.
 
-**Why is `giveaways` missing?** The 15 base tools in 1.5.0 include giveaways. Check that your client connects to the updated server and refresh its tool list. Allow a little time for the change to appear.
+**Why is `giveaways` missing?** The 15 base tools in 1.5.1 include giveaways. Check that your client connects to the updated server and refresh its tool list. Allow a little time for the change to appear.
 
 **Why is there another page when this one is empty?** `waitlist_deals` filters one page of your original list at a time. `wishlist_deals` ranks price matches first, then checks details like scores within each page. A call can check details for up to 20 games. If `nextOffset` has a value, use it as `offset` with the same filters. Stop when it returns `null`. For `wishlist_deals`, also pass the returned `snapshotId`. If `restartRequired` is true, start over without `offset` or `snapshotId`. Older clients can still use `offset` alone, but then changes between pages may go undetected.
 

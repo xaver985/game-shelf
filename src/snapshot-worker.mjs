@@ -7,7 +7,7 @@ import {changeSnapshotRevision} from "./snapshot-publication.mjs";
 import {archiveReader} from "./snapshot-query.mjs";
 import {HistoryError} from "./snapshot-tools.mjs";
 import {retentionWindow} from "./snapshot-retention.mjs";
-import {eventStatus,emptySchedule} from "./snapshot-schedule-local.mjs";
+import {inspectEvent,emptySchedule} from "./snapshot-schedule-local.mjs";
 
 const enabled=env=>env.HISTORY_MODE==="daily";
 const ready=config=>["ITAD_CLIENT_ID","ITAD_CLIENT_SECRET","ITAD_API_KEY","STEAM_ID64","STEAM_API_KEY"]
@@ -103,20 +103,45 @@ async function bootstrap(env,store){
   },{wait:true});
 }
 
+// Log once per native invocation. Phase and timing come only from literal
+// branches here and in inspectEvent. Never serialize a controller, result,
+// provider reason, profile, timestamp or exception.
+const jobStates=new Set(["disabled","invalid","early","expired","unconfigured","account_changed",
+  "due","running","recoverable","sealed","waiting","stopped","superseded","complete","unconfirmed"]);
+
 export async function scheduledHistory(event,env){
-  if(!enabled(env))return {status:"disabled"};
+  let phase="mode",timing="unchecked";
+  function finish(value){
+    const state=value.maintenance?.status;
+    try{
+      console.log({event:"gameshelf.history.scheduled",phase,timing,
+        status:jobStates.has(value.status)?value.status:"unconfirmed",
+        maintenance:["clear","pending","review","unconfirmed"].includes(state)?state:"not_run"});
+    }catch{} // A logging failure must not change delivery or publication.
+    return value;
+  }
+  if(!enabled(env))return finish({status:"disabled"});
+  phase="event";
   const fixed={cron:event?.cron,scheduledTime:event?.scheduledTime};
   const started=Date.now(),window=retentionWindow(started);
-  const status=eventStatus(fixed,started);
-  if(status)return {status};
+  const check=inspectEvent(fixed,started);
+  timing=check.timing;
+  if(check.status)return finish({status:check.status});
+  phase="bindings";
   if(!env.DB||!env.VAULT_KEY||!env.PUBLIC_ORIGIN||!env.ACCESS_TEAM_DOMAIN||!env.ACCESS_AUD)
-    return {status:"unconfigured"};
+    return finish({status:"unconfigured"});
   try{
+    phase="vault";
     const store=await vault(env);
     let config=await store.get("config");
-    if(!config?.historyRevision||config.historyNext)config=await bootstrap(env,store);
-    else if(!await configured(store,config))config=null;
-    if(!config)return {status:"unconfigured"};
+    if(!config?.historyRevision||config.historyNext){
+      phase="bootstrap";
+      config=await bootstrap(env,store);
+    }else{
+      phase="profile";
+      if(!await configured(store,config))config=null;
+    }
+    if(!config)return finish({status:"unconfigured"});
     const revision=config.historyRevision;
     const scoped={lock:store.lock,write:store.write,async read(){
       const token=await store.read();
@@ -125,9 +150,10 @@ export async function scheduledHistory(event,env){
     }};
     // Use the same lease and raw Retry-After accounting for refresh as
     // for the list and price requests. No network calls during bootstrap.
+    phase="open";
     const opened=await application(env).open({revision,env:config,request:(...args)=>fetch(...args),
       accessFor:send=>tokenProvider(config,scoped,send)});
-    if(opened.status!=="ok")return {status:opened.status};
+    if(opened.status!=="ok")return finish({status:opened.status});
     // The managed plan opts into one bounded invocation. Leave time for
     // a five-minute acquisition lease, publication and maintenance under
     // the 15-minute wall limit. Bare daily remains single-delivery.
@@ -139,14 +165,16 @@ export async function scheduledHistory(event,env){
       if(Date.now()>retryBy)throw Error("Late wake");
       await current(store,revision);
     }
+    phase="job";
     const scheduler=opened.session.scheduler({enabled:true,retryBy,
       waitForRetry:env.HISTORY_RETRY==="bounded"?waitForRetry:undefined});
     const job=await scheduler.scheduled(fixed);
     // Only a valid delivery for this day and profile can run maintenance.
     // It is independent of the upstream cooldown and cannot replay a job.
     if(!["complete","waiting","stopped","due","recoverable"].includes(job.status)||
-      retentionWindow(Date.now())?.today!==window.today)return job;
+      retentionWindow(Date.now())?.today!==window.today)return finish(job);
+    phase="maintenance";
     const maintenance=await opened.session.maintain(window,started+14*60000);
-    return {...job,maintenance};
-  }catch{return {status:"unconfirmed"};}
+    return finish({...job,maintenance});
+  }catch{return finish({status:"unconfirmed"});}
 }

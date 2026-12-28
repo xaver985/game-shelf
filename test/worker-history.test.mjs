@@ -72,7 +72,7 @@ async function site(t,{setup=true,expires=null}={}){
       return reply;
     }
     const init=await ask("initialize",{protocolVersion:"2025-06-18",capabilities:{},clientInfo:{name:"History reader",version:"1"}});
-    assert.equal(init.result.serverInfo.version,"1.5.0");
+    assert.equal(init.result.serverInfo.version,"1.5.1");
     await ask("notifications/initialized",{},true);
     const list=(await ask("tools/list")).result.tools;
     assert(list.every(v=>v.annotations.readOnlyHint&&!v.annotations.destructiveHint));
@@ -372,4 +372,169 @@ test("Worker history: an earlier standalone calendar is not assigned to the curr
   assert.equal((await deliver()).status,"unconfirmed");
   assert.equal((await store.get("config")).historyRevision,undefined);
   assert.equal(count(),n);
+});
+
+
+// Local native deliveries use the unmodified module export and a fixed clock.
+function scheduledLogs(t){
+  const rows=[];
+  t.mock.method(console,"log",(...args)=>rows.push(args));
+  return rows;
+}
+
+for(const ms of [0,1,11000,59999]){
+  test("Cron minute: accepts offset "+ms+" ms and shares the canonical job",async t=>{
+    const {f,state,deliver,count,read}=await site(t);
+    const logs=scheduledLogs(t);
+    // Model an 08:45:11 scheduled event handled at 08:45:12.
+    const at=slot+ms+(ms===11000?1000:0);
+    f.set(at,[listing(23)]);
+    const done=await deliver(slot+ms);
+    assert.deepEqual([done.status,done.outcome,done.scheduledTime,done.startedAt],
+      ["complete","published",slot,at]);
+    assert.equal(count(),7);
+    assert.deepEqual(logs,[[{event:"gameshelf.history.scheduled",phase:"maintenance",
+      timing:ms?"within_minute":"aligned",status:"complete",maintenance:"clear"}]]);
+    const first=await read(status);
+    assert.equal(logs.length,1);
+    state.now=slot+60000;
+    for(const offset of [59999,11000,0])assert.equal((await deliver(slot+offset)).status,"complete");
+    const last=await read(status);
+    assert.deepEqual(last.official,first.official);
+    assert.deepEqual([last.schedule.scheduledTime,last.attempts,last.schedule.attempts],[slot,1,1]);
+    assert.equal(count(),7);
+    assert.equal(logs.length,4);
+  });
+}
+
+test("Cron minute: reject wrong schedule, adjacent minutes, invalid time, future and expired deliveries before setup",async t=>{
+  const {state,f,deliver,count,env,store}=await site(t);
+  const logs=scheduledLogs(t);
+  const writes=()=>f.db.sql.prepare("SELECT total_changes() n").get().n;
+  const before=writes();
+  state.now=slot+60001;
+  assert.equal((await worker.scheduled({cron:"45 8 * * *",scheduledTime:slot+11000},env)).status,"invalid");
+  for(const at of [slot-1,slot+60000,slot+11000.5,String(slot),null,NaN,Infinity])
+    assert.equal((await deliver(at)).status,"invalid");
+  state.now=slot-1;
+  assert.equal((await deliver(slot+11000)).status,"early");
+  state.now=slot+10999;
+  assert.equal((await deliver(slot+11000)).status,"early");
+  state.now=Date.parse(day+"T00:00:00+08:00")+D;
+  assert.equal((await deliver(slot+11000)).status,"expired");
+  assert.equal(count(),0);
+  assert.equal(writes(),before);
+  assert.equal((await store.get("config")).historyRevision,undefined);
+  assert.deepEqual(logs.map(([l])=>l.timing),["other_cron","outside_minute","outside_minute",
+    ...Array(5).fill("invalid_time"),...Array(3).fill("within_minute")]);
+  assert(logs.every(([l])=>l.phase==="event"&&l.maintenance==="not_run"));
+});
+
+test("Cron minute: same-day late delivery retains actual observation and exact references across days",async t=>{
+  const {f,deliver,read,count}=await site(t);
+  f.set(slot-D+12000,[listing(40)]);
+  assert.equal((await deliver(slot-D+11000)).outcome,"published");
+  f.set(slot+900000,[listing(20)]);
+  const r=await deliver(slot+59999);
+  assert.deepEqual([r.scheduledTime,r.startedAt],[slot,slot+900000]);
+  const a=await read(snap,{date:prior}),b=await read(snap,{date:day}),delta=await read(changes);
+  assert.deepEqual([delta.mode,delta.daysApart,pick(delta).price.deltaMinor],["adjacent",1,-2000]);
+  assert.deepEqual([delta.baselineSnapshotId,delta.snapshotId],[a.snapshotId,b.snapshotId]);
+  assert.equal(count(),14);
+});
+
+test("Cron minute: simultaneous offset and aligned events have one winner",async t=>{
+  const {f,deliver,count,read}=await site(t);
+  f.set(slot+12000);
+  const results=await Promise.all([deliver(slot+11000),deliver(slot)]);
+  assert(results.some(r=>r.outcome==="published"));
+  assert(!results.some(r=>r.status==="invalid"));
+  const s=await read(status);
+  assert.deepEqual([s.schedule.attempts,s.attempts,s.official.complete,count()],[1,1,true,7]);
+});
+
+test("Cron minute: bounded retry waits from the real response, not the minute boundary",async t=>{
+  const {f,state,env,deliver,count,read}=await site(t);
+  env.HISTORY_RETRY="bounded";
+  const sleeps=[];
+  f.set(slot+12000);
+  state.wait="125";
+  t.mock.method(globalThis,"setTimeout",(wake,ms)=>{
+    sleeps.push(ms);
+    state.now+=ms;
+    state.wait=null;
+    wake();
+  });
+  const logs=scheduledLogs(t);
+  const result=await deliver(slot+11000);
+  assert.deepEqual(sleeps,[125000]);
+  assert.deepEqual([result.status,result.attempts,result.scheduledTime,result.startedAt],
+    ["complete",2,slot,slot+137000]);
+  assert.equal(logs.length,1);
+  const n=count();
+  assert.equal((await deliver(slot)).attempts,2);
+  assert.equal((await read(status)).schedule.attempts,2);
+  assert.equal(count(),n);
+});
+
+test("Cron minute: a second offset cannot shorten a hold beyond the wake budget",async t=>{
+  const {f,state,env,deliver,count,read}=await site(t);
+  env.HISTORY_RETRY="bounded";
+  f.set(slot+12000);
+  state.wait="905";
+  const logs=scheduledLogs(t);
+  const wait=await deliver(slot+11000),calls=count();
+  assert.deepEqual([wait.status,wait.retryAt],["waiting",slot+917000]);
+  assert.deepEqual(logs,[[{event:"gameshelf.history.scheduled",phase:"maintenance",
+    timing:"within_minute",status:"waiting",maintenance:"clear"}]]);
+  state.wait=null;
+  state.now=wait.retryAt-1;
+  // A plain re-delivery must leave the last millisecond unspent.
+  delete env.HISTORY_RETRY;
+  assert.equal((await deliver(slot+59000)).status,"waiting");
+  assert.equal((await read(status)).official,null);
+  assert.equal(count(),calls);
+  state.now++;
+  assert.equal((await deliver(slot)).outcome,"published");
+});
+
+test("Cron minute: maintenance retires an expired day once on shifted delivery",async t=>{
+  const {f,deliver,read,count}=await site(t);
+  f.set(slot-30*D+12000);
+  assert.equal((await deliver(slot-30*D+11000)).outcome,"published");
+  f.set(slot+12000);
+  assert.deepEqual((await deliver(slot+11000)).maintenance,{status:"clear",removed:1});
+  assert.deepEqual((await deliver(slot)).maintenance,{status:"clear",removed:0});
+  assert.equal((await read(snap,{date:label(slot-30*D)})).status,"expired");
+  assert.equal((await read(status)).official.complete,true);
+  assert.equal(count(),14);
+});
+
+test("Cron minute: native outcomes are allowlisted even on missing setup and local service failure",async t=>{
+  const {env,state,count}=await site(t,{setup:false});
+  state.now=slot+12000;
+  const logs=scheduledLogs(t);
+  const checks=[
+    [{HISTORY_MODE:"read"},"mode","disabled"],
+    [{DB:undefined},"bindings","unconfigured"],
+    [{},"bootstrap","unconfigured"],
+    [{DB:{prepare(){throw Error("synthetic store unavailable");}}},"vault","unconfirmed"]
+  ];
+  for(const [options,phase,expected] of checks){
+    const result=await worker.scheduled(event(slot+11000),{...env,...options},{});
+    assert.equal(result.status,expected);
+    assert.deepEqual(logs.shift(),[{event:"gameshelf.history.scheduled",phase,
+      timing:phase==="mode"?"unchecked":"within_minute",status:expected,maintenance:"not_run"}]);
+  }
+  assert.equal(logs.length,0);
+  assert.equal(count(),0);
+});
+
+test("Cron minute: a logging failure does not change publication",async t=>{
+  const {f,deliver,read,count}=await site(t);
+  f.set(slot+12000);
+  t.mock.method(console,"log",()=>{throw Error("Local log sink unavailable");});
+  assert.equal((await deliver(slot+11000)).outcome,"published");
+  assert.equal((await read(status)).schedule.attempts,1);
+  assert.equal(count(),7);
 });

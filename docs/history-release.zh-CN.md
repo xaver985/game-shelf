@@ -1,4 +1,4 @@
-# GameShelf MCP 1.5.0 安装、升级与恢复
+# GameShelf MCP 1.5.1 安装、升级与恢复
 
 [English](history-release.md) · [工具示例](../README.zh-CN.md) · [托管安装](../DEPLOY.zh-CN.md) · [手动配置](../ACCESS.md)
 
@@ -38,6 +38,14 @@ HISTORY_OTHER_CRONS='["17 12 * * 1"]'
 | off | `17 12 * * 1` | 撤销日采集，恢复原 15 项 |
 
 [共同渲染器](../scripts/history-crons.mjs) 检查目标名、清单、重复项与保留表达式。部署前应重新核对全部任务的最终数组。清单是完整的其他任务集合。配置无法发现外部漂移或替你验证套餐额度。保留无关表达式仅代表不移除调度，采集器不会处理它们。变更后核实远端最终集合、实际投递及客户端重新连接结果。
+
+### 核实定时投递
+
+仅接受精确表达式 `45 0 * * *`。[原生控制器](https://developers.cloudflare.com/workers/runtime-apis/handlers/scheduled/) 提供的整数毫秒时间须在 UTC 00:45:00.000 至 00:45:59.999 内。执行时间须已到达该时刻，允许在同一北京自然日稍后处理。工作日志仍以当前修订和北京日期标识唯一的 08:45 任务。延迟投递不会重置尝试次数、挪动限流期限或将实际报价倒填到计划时刻。
+
+如已有可用的定时日志，可查找 `gameshelf.history.scheduled`。字段为 `phase`、`timing`、`status` 和 `maintenance`。`within_minute` 表示目标分钟内的非零偏移。结合所处阶段区分时间校验、缺少配置和档案不可用。已完成也可能来自重复投递。请用 `snapshot_status` 核对当日 `official` 引用和覆盖情况。平台调用成功不代表采集成功，分析时间戳也不能单独证明控制器实际收到的值。
+
+从 1.5.0 升级无需新增迁移、修改 Cron 或开启日志。保留原绑定、模式、等待策略与访问限制。代码回滚到 1.5.0 会恢复严格时间校验，不撤销已发布数据、不补采漏掉的日期，也不需要恢复数据库。
 
 ### 账户、存储与首次投递
 
@@ -87,7 +95,7 @@ npm run history:rehearse -- /path/to/synthetic-copy.sqlite
 2. 验证目标备份和恢复书签。暂停写入并等待在途任务结束。核对迁移、待完成轮次和未登记旧包。先确认 `snapshot_revisions` 是否存在，存在时下方查询结果必须为零。查询失败、异常序号、结构不符或外键问题都应阻止迁移，隔离检查。现有部署命令不会自动执行本地副本预演。
 3. 模板路径通过 `scripts/dispatch.mjs` 顺序应用 D1 迁移。提供 `.env.deploy` 后，托管路径使用 `scripts/deploy.mjs` 和 `schema.sql`。按钮路径忽略该文件。核验两种路径和旧版构建的 dry-run。构建成功不能证明目标正确或数据兼容。省略 dry-run 时这些脚本可能改动远程实例。
 4. 核对默认站点的 15 个原声明和普通读取，再验证已获批模式的 18 个工具。检查账户与授权连续性、D1 结构和配额、读写成本、在途票据及来源限流期限。批准定时写入前先在隔离的目标运行时复验相同流程。本次只验证了模拟绑定。
-5. CI 在推送和 PR 时通过 Node 22 与 `scripts/verify-clean.sh` 检查干净归档。发布作业要求测试成功、推送至原仓库 master 且提交消息严格为 `Release GameShelf MCP v1.5.0`。作业提取 CHANGELOG 首节、核对软件包版本、发布测过的源码归档及摘要。获准后再按项目签名流程协调发布。GitHub 发布状态无法证明线上 Worker 版本。
+5. CI 在推送和 PR 时通过 Node 22 与 `scripts/verify-clean.sh` 检查干净归档。发布作业要求测试成功、推送至原仓库 master 且提交消息严格为 `Release GameShelf MCP v1.5.1`。作业提取 CHANGELOG 首节、核对软件包版本、发布测过的源码归档及摘要。获准后再按项目签名流程协调发布。GitHub 发布状态无法证明线上 Worker 版本。
 
 ```sql
 SELECT count(*) AS invalid_sequences

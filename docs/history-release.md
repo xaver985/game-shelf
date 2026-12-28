@@ -1,4 +1,4 @@
-# GameShelf MCP 1.5.0 installation and recovery
+# GameShelf MCP 1.5.1 installation and recovery
 
 [中文](history-release.zh-CN.md) · [Tool examples](../README.md) · [Managed installation](../DEPLOY.md) · [Manual configuration](../ACCESS.md)
 
@@ -38,6 +38,14 @@ HISTORY_OTHER_CRONS='["17 12 * * 1"]'
 | off | `17 12 * * 1` | Withdraw collection, return to 15 tools |
 
 The [shared renderer](../scripts/history-crons.mjs) checks the target, inventory, duplicates and reserved expression. Reconcile the full output list before every deployment. Configuration cannot detect external drift or verify plan quotas. Preserving a schedule leaves its registration intact. The history collector ignores unrelated deliveries. Verify the final list, actual dispatch and client discovery after propagation.
+
+### Checking a scheduled delivery
+
+For the exact expression `45 0 * * *`, the [native controller](https://developers.cloudflare.com/workers/runtime-apis/handlers/scheduled/) must supply an integer millisecond time from 00:45:00.000 through 00:45:59.999 UTC. The Worker must have reached that instant. Processing can start later on the same Beijing date. The journal still identifies one 08:45 job per active revision and day. A later delivery does not reset attempts, move the provider deadline or backdate prices.
+
+If scheduled logs are available, look for `gameshelf.history.scheduled`. The fields are `phase`, `timing`, `status` and `maintenance`. For example, `within_minute` indicates a nonzero offset in the intended minute. Check the phase for rejected timing, missing configuration or an unavailable profile. A completed job can also be a duplicate. Confirm today's `official` reference and coverage via `snapshot_status`. A successful invocation alone cannot confirm a collection. Analytics timestamps alone do not establish the exact controller input.
+
+Upgrading from 1.5.0 requires no new migrations, schedule edits or logging settings. Keep all existing bindings, modes, wait policy and access controls. A code rollback to 1.5.0 restores its strict timestamp check. It does not undo published data, recover missed days or require a database restore.
 
 ### Owner, storage and first delivery
 
@@ -87,7 +95,7 @@ The example enables local reads. The host must explicitly opt into simulated sch
 2. Verify the target's backup and recovery bookmark. Pause writers and wait for active work to finish. Inspect current migrations, pending attempts and unassigned legacy evidence. Check whether `snapshot_revisions` exists. If present, require the query below to return a count of zero. Any error, invalid value, incompatible schema or foreign key issue blocks migration. Isolate for review. The deployment commands do not execute this local check automatically.
 3. The template path uses `scripts/dispatch.mjs` and ordered D1 migrations. With `.env.deploy`, the managed path uses `scripts/deploy.mjs` and `schema.sql`. The button path ignores that file. Review both dry builds and the legacy bundle. A dry build cannot establish target identity or database compatibility. These scripts can change a remote installation when invoked without dry-run.
 4. Check the default site and a normal read with 15 tools. Verify the approved archive mode with 18. Check owner and grant continuity, D1 schema and quota, writer and reader costs, outstanding work and provider deadlines. Run the same offline journeys against the isolated target runtime before approving scheduled writes. This code has only been tested here with simulated bindings.
-5. CI tests push and pull request archives with Node 22 via `scripts/verify-clean.sh`. The release job needs successful tests, an upstream master push and the exact message `Release GameShelf MCP v1.5.0`. It extracts the first CHANGELOG section, checks package version and publishes the tested source archive and checksum. Coordinate the release only after approval and use the project's signing procedure. A GitHub release does not identify the running Worker.
+5. CI tests push and pull request archives with Node 22 via `scripts/verify-clean.sh`. The release job needs successful tests, an upstream master push and the exact message `Release GameShelf MCP v1.5.1`. It extracts the first CHANGELOG section, checks package version and publishes the tested source archive and checksum. Coordinate the release only after approval and use the project's signing procedure. A GitHub release does not identify the running Worker.
 
 ```sql
 SELECT count(*) AS invalid_sequences

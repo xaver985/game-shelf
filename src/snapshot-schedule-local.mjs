@@ -21,12 +21,22 @@ function waitState(base,at,retryAt,reason="cooldown"){
 }
 
 // Validate before the Worker initializes its profile and again at claim time.
+// The expression identifies a UTC minute. Keep the original milliseconds
+// for admission, including on retries. The journal and view still use the
+// single canonical slot for this profile and Beijing date.
+export function inspectEvent(event,at){
+  if(event?.cron!==snapshotCron)return {status:"invalid",timing:"other_cron"};
+  const time=event.scheduledTime,date=day(time),today=day(at);
+  if(!date||!today)return {status:"invalid",timing:"invalid_time"};
+  const start=slot(date);
+  if(time<start||time>=start+minute)return {status:"invalid",timing:"outside_minute"};
+  const timing=time===start?"aligned":"within_minute";
+  if(time>at)return {status:"early",timing};
+  return {status:date===today?null:"expired",timing};
+}
+
 export function eventStatus(event,at){
-  const time=event?.scheduledTime;
-  if(event?.cron!==snapshotCron||!day(time)||time!==slot(day(time)))return "invalid";
-  if(time>at)return "early";
-  if(day(time)!==day(at))return "expired";
-  return null;
+  return inspectEvent(event,at).status;
 }
 
 export function emptySchedule(enabled,at){

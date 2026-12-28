@@ -1,3 +1,15 @@
+# GameShelf MCP 1.5.1
+
+### English
+
+- Accept native `45 0 * * *` deliveries scheduled anywhere in the 00:45 UTC minute. Keep one job per account revision and Beijing date. Reject future timestamps, other minutes and stale dates.
+- Emit a fixed set of scheduled outcome fields to distinguish admission, setup, collection and maintenance. Check `snapshot_status` for actual publication. No configuration, schema or MCP contract changes.
+
+### 中文
+
+- 接受原生 `45 0 * * *` 事件在 UTC 00:45 这一分钟内的秒和毫秒偏移。同一账户修订和北京自然日共用一个任务，拒绝尚未到点、偏离该分钟或已经跨日的事件。
+- 定时入口仅输出固定字段，区分时间校验、设置、采集和维护阶段。用 `snapshot_status` 核实是否正式发布。配置、数据库结构和 MCP 工具接口保持不变。
+
 # GameShelf MCP 1.5.0
 
 ### English
