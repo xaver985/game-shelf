@@ -72,7 +72,7 @@ async function site(t,{setup=true,expires=null}={}){
       return reply;
     }
     const init=await ask("initialize",{protocolVersion:"2025-06-18",capabilities:{},clientInfo:{name:"History reader",version:"1"}});
-    assert.equal(init.result.serverInfo.version,"1.5.2");
+    assert.equal(init.result.serverInfo.version,"1.5.3");
     await ask("notifications/initialized",{},true);
     const list=(await ask("tools/list")).result.tools;
     assert(list.every(v=>v.annotations.readOnlyHint&&!v.annotations.destructiveHint));

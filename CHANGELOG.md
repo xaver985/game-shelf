@@ -1,3 +1,15 @@
+# GameShelf MCP 1.5.3
+
+### English
+
+- Opt into `daily_snapshot` with `view=listings` to observe same-product CN listed amounts on adjacent Beijing dates. Keep distinct products at the same store separate. Compare only matching, consistent evidence.
+- Isolate exact missing price rows in otherwise verified last attempts when no official sample exists. Preserve partial coverage, strict comparisons, holding and purchase checks, and reminder rules. No extra provider requests or migrations.
+
+### 中文
+
+- `daily_snapshot` 新增可选 `view=listings`，分别观察同一商店下不同商品在相邻北京自然日的国区标价。仅在商品可配对且证据一致时提供观察差额。
+- 无正式样本时，可以隔离已核验末轮中明确缺行的游戏。保留部分覆盖状态、严格比较、持有与购买判断及提醒限制。无需增加上游请求或数据迁移。
+
 # GameShelf MCP 1.5.2
 
 ### English

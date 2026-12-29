@@ -4,7 +4,7 @@
 
 GameShelf is a self-hosted MCP server for Steam and [IsThereAnyDeal](https://isthereanydeal.com/) (ITAD). Before you buy a game on sale, you can ask your MCP client whether you already own it, how today's price compares with past sales and what else on your wishlists fits your budget.
 
-Each instance serves one person. Version 1.5.2 offers 15 read-only tools by default and 18 with history enabled on a managed Worker. They can't place orders or change your lists.
+Each instance serves one person. Version 1.5.3 offers 15 read-only tools by default and 18 with history enabled on a managed Worker. They can't place orders or change your lists.
 
 ## Questions to try
 
@@ -156,13 +156,15 @@ Ask “What changed since the previous official Beijing day? Separate confirmed 
 
 For a partial day, check `snapshot_status.latestAttempt.prices`. The counts `activeQuoteGames`, `inactiveOnlyGames`, `noOfferGames` and `unknownGames` partition requested IDs at sampling time. An explicit `deals: []` covers that game with no returned offer. An omitted row stays unknown even for an unreleased or subscription product. With two or more registered attempts including the latest, a usable latest price table and no conflict, `missingInEveryRegisteredAttempt` counts the intersection of missing IDs. Inspect `daily_snapshot` with `view: "latest"` for `missing_in_every_registered_attempt` in `issues`. Never fill a gap with a different market, a live price or a different attempt.
 
+For an optional product-level observation, call `daily_snapshot` with `{"view":"listings","limit":20}`. Read **`listingObservation.items`** and follow the outer `nextCursor`. Each day uses its official sample first, or a verified last partial sample with only localized missing rows. Only `reason=observed` supplies a `listedDeltaMinor` against the preceding Beijing date. A UUID from an ITAD link is a clue with no guaranteed lifetime. Keep this separate from strict changes, checkout, purchase advice and alerts. See [selection and pairing rules](docs/history-release.md).
+
 [Worker modes, upgrades and rollback](docs/history-release.md) · [Offline fixture settings](history.example.json). History and Cron are off by default. After approval, use a [reviewed deployment inventory](history.example.env) to manage the 08:45 slot, bounded waits and cleanup of confirmed records outside the active revision’s 30-date window. Preserve unrelated schedules when stopping collection. Rehearse with `node --test test/worker-history.test.mjs`. For an approved installation, check the D1 schema, single-owner Access and saved Steam and ITAD setup first. The first matching event can establish a fresh profile. The optional 08:45 Beijing slot cannot guarantee a 09:00 publication. Reconnect the client after changing modes.
 
 ## Common questions
 
 **Can I search in Chinese?** Yes. For example, `星露谷物语` and `《星露谷物語》` both search for Stardew Valley. Both title tools handle Chinese title marks and full-width digits. For names on the [alias list](src/title-aliases.mjs), they can also send one English search to Steam and ITAD. `aliasMatch` marks an exact match on the English name. If the extra lookup fails, `aliasUnavailable` flags any results that came from the first search alone. If a translation isn't listed, try the original title or pass `{"appIds":[413150]}` to `check_ownership` for Stardew Valley. An empty search leaves ownership unknown.
 
-**Why is `giveaways` missing?** The 15 base tools in 1.5.2 include giveaways. Check that your client connects to the updated server and refresh its tool list. Allow a little time for the change to appear.
+**Why is `giveaways` missing?** The 15 base tools in 1.5.3 include giveaways. Check that your client connects to the updated server and refresh its tool list. Allow a little time for the change to appear.
 
 **Why is there another page when this one is empty?** `waitlist_deals` filters one page of your original list at a time. `wishlist_deals` ranks price matches first, then checks details like scores within each page. A call can check details for up to 20 games. If `nextOffset` has a value, use it as `offset` with the same filters. Stop when it returns `null`. For `wishlist_deals`, also pass the returned `snapshotId`. If `restartRequired` is true, start over without `offset` or `snapshotId`. Older clients can still use `offset` alone, but then changes between pages may go undetected.
 

@@ -2,6 +2,7 @@
 // cross this boundary. The host supplies the clock and the active scope.
 import {archiveQuery} from "./snapshot-history-compare.mjs";
 import {assessArchive} from "./snapshot-assessment.mjs";
+import {listingSample,observeListings} from "./snapshot-listings.mjs";
 import {selectDays} from "./snapshot-days.mjs";
 import {age,retentionWindow} from "./snapshot-retention.mjs";
 import {HistoryError} from "./snapshot-tools.mjs";
@@ -172,12 +173,46 @@ async function page(query,base,items,key,pins){
   let end=Math.min(offset+limit,items.length);
   do{
     const nextCursor=end===items.length?null:[issued,end,await sign(end)].join(".");
-    const value={...base,items:items.slice(offset,end),nextCursor};
+    const slice=items.slice(offset,end);
+    const value=base.listingObservation?
+      {...base,listingObservation:{...base.listingObservation,items:slice},nextCursor}:
+      {...base,items:slice,nextCursor};
     // MCP carries both JSON text and structuredContent.
     const body={structuredContent:value,content:[{type:"text",text:JSON.stringify(value)}]};
     if(encode.encode(JSON.stringify(body)).length<=maxBytes)return {value};
   }while(--end>offset);
   return {status:"oversized"};
+}
+
+// A different view and a distinct payload. Never put a derived delta in
+// the strict items, counts, labels, checkout or official baseline fields.
+async function listingsPage(query,target,previous,key,pins,base,ref){
+  if(target.rounds.some(r=>r.end>query.issued))return {status:"stale"};
+  const current=listingSample(target,query.issued);
+  if(current.reason){
+    const status=current.reason==="conflict"?"conflict":base.latestAttempt?.status==="failed"?"failed":
+      current.reason==="missing"?"missing":target.run?"unknown":"partial";
+    setStatus(base,status);
+    base.historyCoverage=status==="conflict"?"conflict":"unknown";
+    base.message+=" Listing observation unavailable ("+current.reason+").";
+    return {value:base};
+  }
+  const before=listingSample(previous,query.issued);
+  const prior=before.reason?null:before;
+  const selected=target.run?base.official:base.latestAttempt;
+  setStatus(base,selected.status);
+  base.mode="snapshot";
+  base.snapshotId=selected.snapshotId;
+  base.historyCoverage=!target.run?"partial":!prior?"unknown":previous.run?"confirmed":"partial";
+  base.message="Listed CNY amounts only. No checkout, purchase permission, promotion or reminder. Missing rows are unknown.";
+  const summary=(s,snapshotId)=>({date:s.date,snapshotId,selection:s.selection,
+    observedAt:s.run.prices.observedAt,prices:observationPrices(s.run.prices)});
+  const priorId=!prior?null:previous.run?await ref(previous):
+    await mac(key,["attempt",prior.date,prior.reference]);
+  const {items,counts}=observeListings(current,prior,query.historical?current.end:query.issued);
+  base.listingObservation={evidence:"listed_only",current:summary(current,base.snapshotId),
+    previous:prior?summary(prior,priorId):null,previousUnavailable:before.reason??null,counts};
+  return page(query,base,items,key,pins);
 }
 
 async function project(query,target,previous,key,pins,checks,schedule){
@@ -198,6 +233,7 @@ async function project(query,target,previous,key,pins,checks,schedule){
   if(target.conflict)return {value:setStatus(base,"conflict")};
   const repeated=base.latestAttempt?.prices&&repeatedMissing(target);
   if(repeated)base.latestAttempt.prices.missingInEveryRegisteredAttempt=repeated.size;
+  if(view==="listings")return listingsPage(query,target,previous,key,pins,base,ref);
   if(statusOnly){
     if(!historical){
       const state=await schedule();
@@ -274,7 +310,7 @@ export function archiveReader(db,authority,checks,schedule){
       if(name==="snapshot_status"&&!query.historical)base.schedule=await schedule();
       return base;
     }
-    const data=await archiveQuery(db,authority,{date,at:now,compare:name!=="snapshot_status"},
+    const data=await archiveQuery(db,authority,{date,at:now,compare:name!=="snapshot_status",listings:view==="listings"},
       (...records)=>project(query,...records,checks,schedule));
     if(data.status==="account_changed")throw new HistoryError("Account changed. Reopen the active profile and start a new query.");
     if(data.status==="oversized")throw new HistoryError("A single archived record exceeds the response limit. No truncated page was returned.");

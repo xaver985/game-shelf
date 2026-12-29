@@ -276,7 +276,7 @@ async function archiveHead(db,keys,date,window,includePrior){
 
 // The host projects a bounded response inside this fence. Neither dates nor
 // history references supplied by a client can change the authenticated scope.
-export async function archiveQuery(db,authority,{date,compare,at},render){
+export async function archiveQuery(db,authority,{date,compare,at,listings=false},render){
   try{
     const {clock,account,scope}=authority;
     const window=retentionWindow(at);
@@ -306,14 +306,24 @@ export async function archiveQuery(db,authority,{date,compare,at},render){
       const conflict=recent&&rounds.some(r=>r!==recent&&(
         r.end===recent.end&&r.observed===recent.observed&&r.candidate!==recent.candidate||
         r.end<recent.end&&r.observed>=recent.observed||r.end===recent.end&&r.observed!==recent.observed));
-      return {date:day,run,rounds,recent,conflict,prior:row.prior,
+      return {date:day,run,rounds,recent,conflict,unresolved:row.unresolved!==0,prior:row.prior,
         identity:run?[attempt,envelope,winner]:null,
         coverage:!run||row.unresolved?"unknown":"confirmed"};
     }
-    const target=await dayRecord(date,compare);
-    const previous=target.run&&target.prior?await dayRecord(target.prior,false):null;
-    if(previous&&!previous.run)stop("unconfirmed");
-    if(previous&&target.coverage==="confirmed"&&previous.coverage==="confirmed")
+    const target=await dayRecord(date,compare&&!listings);
+    // The isolated listing view pins yesterday even if there is no winner.
+    // Never skip a missing day or scan further back for a better price.
+    let previous=null;
+    if(listings){
+      if(target.recent&&date>window.first){
+        const yesterday=new Date(Date.parse(date+"T00:00:00Z")-86400000).toISOString().slice(0,10);
+        previous=await dayRecord(yesterday,false);
+      }
+    }else if(target.run&&target.prior){
+      previous=await dayRecord(target.prior,false);
+      if(!previous.run)stop("unconfirmed");
+    }
+    if(!listings&&previous&&target.coverage==="confirmed"&&previous.coverage==="confirmed")
       target.libraries=await readLibraries(db,authority.key,keys,[target,previous],now);
     const value=await render(target,previous,keys.tokenKey,pins.map(p=>p.row));
     // Recheck both heads, including nearest-prior selection, after paging
