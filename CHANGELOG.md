@@ -1,3 +1,15 @@
+# GameShelf MCP 1.5.2
+
+### English
+
+- Show active, inactive, explicitly empty and uncertain price coverage separately. The latest attempt identifies missing rows shared by every registered attempt that day. Repeated gaps stay unknown and cannot publish a daily record.
+- Keep a quoted plan visible while withholding its expiry reminder if the supplied license or renewal details are incomplete. Leave other listings independent. No additional provider requests, migrations or trigger changes.
+
+### 中文
+
+- 按游戏区分采样时有有效报价、仅有非活动报价、明确空报价和覆盖未知。末轮可核对当天每个已登记轮次都缺行的游戏。反复缺行仍按未知处理，不能发布正式日价。
+- 明示许可或续费条件却缺少必要信息时，保留报价，暂停该项到期提醒。其他报价独立判断。无需增加上游请求、数据库迁移或调整触发器。
+
 # GameShelf MCP 1.5.1
 
 ### English

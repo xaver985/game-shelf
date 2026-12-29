@@ -27,6 +27,14 @@ function coverage(game){
   }
 }
 
+// Explicit plan terms need a license and, for non-permanent offers, a
+// renewal period and price. A bare seller deadline with neither field
+// supplied remains independent of checkout and cross-day comparability.
+function incompletePlan({license,renewal}){
+  if(!license)return renewal!==null;
+  return typeof renewal==="string"||license!=="permanent"&&renewal===null;
+}
+
 // Product-less single-listing matches are observations in the older view.
 // A verified delta needs an edition, a SKU and stable platform/DRM IDs.
 function basis(offer){
@@ -34,8 +42,7 @@ function basis(offer){
   const ids=list=>list?.every(v=>v.id!==null)&&new Set(list.map(v=>v.id)).size===list.length;
   if(!ids(offer.platforms))return "platform_unknown";
   if(!ids(offer.activation))return "activation_unknown";
-  if(!offer.license||typeof offer.renewal==="string"||
-    offer.renewal===null&&offer.license!=="permanent")return "terms_unknown";
+  if(!offer.license||incompletePlan(offer))return "terms_unknown";
   return "confirmed";
 }
 
@@ -208,8 +215,8 @@ function project(current,reportAt,view,selection,runs,history,checks,application
     // vouch for terms in an unregistered round.
     const contradictory=decision.ownership.relation==="conflict"||
       Object.values(decision.eligibility.conditions).includes("conflict");
-    const reminder=!contradictory&&price.status==="confirmed"&&game.ownership.status==="not_found"&&
-      decision.eligibility.status!=="blocked"&&!gap&&
+    const reminder=!contradictory&&!incompletePlan(offer)&&price.status==="confirmed"&&
+      game.ownership.status==="not_found"&&decision.eligibility.status!=="blocked"&&!gap&&
       (history==="confirmed"||!application&&price.basis==="confirmed")?e.reminder:null;
     if(reminder)counts[reminder==="24h"?"expiring24":"expiring48"]++;
     const result={gameId,offer,state,urgency,reminder,price,...decision};

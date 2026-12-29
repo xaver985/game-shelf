@@ -72,7 +72,7 @@ async function site(t,{setup=true,expires=null}={}){
       return reply;
     }
     const init=await ask("initialize",{protocolVersion:"2025-06-18",capabilities:{},clientInfo:{name:"History reader",version:"1"}});
-    assert.equal(init.result.serverInfo.version,"1.5.1");
+    assert.equal(init.result.serverInfo.version,"1.5.2");
     await ask("notifications/initialized",{},true);
     const list=(await ask("tools/list")).result.tools;
     assert(list.every(v=>v.annotations.readOnlyHint&&!v.annotations.destructiveHint));
@@ -537,4 +537,144 @@ test("Cron minute: a logging failure does not change publication",async t=>{
   assert.equal((await deliver(slot+11000)).outcome,"published");
   assert.equal((await read(status)).schedule.attempts,1);
   assert.equal(count(),7);
+});
+
+// Ordinary scheduled collection and fresh archive clients. An explicit
+// empty deals array is coverage for one ID, never a synthetic listing.
+const quoteGroups=p=>[p.activeQuoteGames,p.inactiveOnlyGames,p.noOfferGames,p.unknownGames];
+
+test("Price evidence: empty, not yet active and current quotes partition covered IDs",async t=>{
+  const {state,deliver,read}=await site(t);
+  state.now=slot+12000;
+  state.wishes=[1,2,3,4];
+  state.library=[1];
+  const later=new Date(slot+3600000).toISOString();
+  state.rows=[
+    {id:id(4),deals:[listing(50)]},
+    {id:id(2),deals:[listing(25,2,{startsAt:later})]},
+    {id:id(1),deals:[]},
+    {id:id(3),deals:[listing(25,1,{productId:"preorder"}),listing(30,2)]}
+  ];
+  assert.equal((await deliver(slot+11000)).status,"complete");
+  const s=await read(status);
+  assert.deepEqual(quoteGroups(s.official.prices),[2,1,1,0]);
+  assert.equal(s.latestAttempt.prices.missingInEveryRegisteredAttempt,undefined);
+  const page=await read(snap),empty=pick(page),future=page.items.find(r=>r.gameId===id(2));
+  assert.deepEqual([empty.state,empty.holding.status,empty.offer,empty.price,empty.reminder,empty.purchaseBlocked],
+    ["no_offers","in_library",null,null,null,true]);
+  assert.deepEqual([future.gameStatus,future.state,future.price.listedMinor,future.reminder,future.purchaseBlocked],
+    ["inactive_only","upcoming",2500,null,true]);
+  state.now+=2*3600000;
+  assert.equal((await read(snap)).items.find(r=>r.gameId===id(2)).price.status,"not_observed_active");
+  assert.deepEqual(quoteGroups((await read(status)).official.prices),[2,1,1,0]);
+});
+
+test("Price evidence: invalid, duplicate, missing and empty rows do not compensate for one another",async t=>{
+  const {state,deliver,read}=await site(t);
+  state.now=slot;
+  state.wishes=[1,2,3,4,5,6,7];
+  state.rows=[{id:id(1),deals:[]},{id:id(2),deals:null},{id:id(3)},
+    {id:id(4),deals:[listing(20)]},{id:id(4),deals:[]},
+    {id:id(5),deals:[listing(20),listing(30,2,{price:{amount:30,currency:"USD"}})]},
+    {id:id(6),deals:[listing(21)]}];
+  assert.equal((await deliver()).outcome,"partial");
+  const s=await read(status),p=s.latestAttempt.prices;
+  assert.deepEqual([p.requestedGames,p.returnedRows,p.receivedGames,p.duplicateRows,p.invalidRows,
+    p.invalidOffers,p.missingGames,s.official],[7,7,6,1,2,1,1,null]);
+  assert.deepEqual(quoteGroups(p),[1,0,1,5]);
+  const page=await read(snap,{view:"latest"});
+  const row=n=>page.items.find(r=>r.gameId===id(n));
+  assert.deepEqual([1,2,3,4,5,6,7].map(n=>row(n).coverage),
+    ["no_offers","partial","partial","conflict","partial","confirmed","missing"]);
+  assert.deepEqual([row(5).price.listedMinor,row(5).issues],[2000,["currency_mismatch"]]);
+  assert(page.items.every(r=>r.price?.deltaMinor==null&&r.purchaseBlocked&&!r.reminder&&!r.labels.length));
+  assert.deepEqual((await read(changes,{view:"latest"})).items,[]);
+});
+
+test("Price evidence: intersect missing IDs, never add up different omissions or republish a partial day",async t=>{
+  const {state,read,deliver,count}=await site(t);
+  state.wishes=[1,2,3,4];
+  state.now=slot+12000;
+  for(const n of [1,2,1]){
+    state.rows=[{id:id(n),deals:[]},{id:id(4),deals:[listing(25)]}];
+    const job=await deliver(slot+11000);
+    if(job.status==="waiting")state.now=job.retryAt;
+    else assert.equal(job.status,"stopped");
+  }
+  const s=await read(status),p=s.latestAttempt.prices;
+  assert.deepEqual([s.status,s.official,s.attempts,p.missingGames,p.missingInEveryRegisteredAttempt],
+    ["partial",null,3,2,1]);
+  const rows=(await read(snap,{view:"latest"})).items.filter(r=>r.coverage==="missing");
+  assert.deepEqual(rows.map(r=>[r.gameId,r.issues]),[[id(2),[]],[id(3),["missing_in_every_registered_attempt"]]]);
+  assert(rows.every(r=>r.offer===null&&r.price===null&&r.purchaseBlocked&&!r.reminder));
+  const calls=count();
+  assert.equal((await deliver(slot+59000)).status,"stopped");
+  assert.equal(count(),calls);
+});
+
+test("Price evidence: a failed response or an earlier different list cannot establish repetition",async t=>{
+  const {state,read,deliver}=await site(t);
+  state.now=slot;
+  state.error=503;
+  const job=await deliver();
+  const failed=await read(status);
+  assert.deepEqual([failed.status,failed.latestAttempt.prices.failedGames,failed.latestAttempt.prices.missingGames],
+    ["failed",2,0]);
+  assert.deepEqual(quoteGroups(failed.latestAttempt.prices),[0,0,0,2]);
+  state.error=null;
+  state.now=job.retryAt;
+  state.rows=[{id:id(1),deals:[]}];
+  const next=await deliver();
+  assert.equal((await read(status)).latestAttempt.prices.missingInEveryRegisteredAttempt,0);
+  state.now=next.retryAt;
+  state.wishes=[1,2,3];
+  assert.equal((await deliver()).status,"stopped");
+  const s=await read(status);
+  assert.deepEqual([s.attempts,s.latestAttempt.prices.missingGames,s.latestAttempt.prices.missingInEveryRegisteredAttempt],
+    [3,2,0]);
+});
+
+test("Price evidence: a later full response alone fixes the day, an empty quote cannot create a drop",async t=>{
+  const {state,f,read,deliver}=await site(t);
+  f.set(slot-D,[]);
+  assert.equal((await deliver(slot-D)).status,"complete");
+  f.set(slot,[listing(11)],true);
+  const job=await deliver();
+  assert.equal(job.outcome,"partial");
+  f.set(job.retryAt,[listing(20)]);
+  assert.equal((await deliver()).status,"complete");
+  const s=await read(status);
+  assert.deepEqual([s.attempts,s.latestAttempt.prices.missingInEveryRegisteredAttempt],[2,0]);
+  for(const view of ["official","latest"]){
+    const row=pick(await read(snap,{view}));
+    assert.deepEqual([row.price.listedMinor,row.price.deltaMinor,row.labels,row.purchaseBlocked],[2000,null,[],true]);
+    const d=await read(changes,{view});
+    assert.deepEqual([d.counts.priceDrops,d.counts.samePrice,d.counts.newPromotions],[0,1,0]);
+  }
+  state.rows=[];
+  await deliver(slot+24000);
+  assert.equal((await read(status)).official.snapshotId,s.official.snapshotId);
+});
+
+test("Price evidence: incomplete plans retain their prices without a deadline alert or purchase inference",async t=>{
+  const {f,deliver,read}=await site(t);
+  const plan={period:"month",price:{currency:"CNY",amount:40}};
+  const variants=[{license:"subscription"},{license:"subscription",renewal:"month"},
+    {license:"subscription",editionId:null},{license:"temporary"},{renewal:"month"},
+    {license:null,renewal:plan},{license:"subscription",renewal:plan},
+    {productId:"preorder"},{license:null,editionId:null,packageId:null,productId:null}];
+  for(const [at,n] of [[slot-D,40],[slot,25]]){
+    f.set(at,variants.map((extra,i)=>listing(n,i+1,{...extra,expiry:new Date(slot+12*3600000).toISOString()})));
+    assert.equal((await deliver(at)).status,"complete");
+  }
+  for(const view of ["official","latest"]){
+    const a=await read(snap,{view}),d=await read(changes,{view});
+    const shops=a.items.filter(r=>r.gameId===id(1)).sort((x,y)=>x.offer.shopId-y.offer.shopId);
+    assert.equal(shops.length,9);
+    assert(shops.every(r=>r.purchaseBlocked&&r.price.listedMinor===2500));
+    for(const r of shops.slice(0,6))
+      assert.deepEqual([r.reminder,r.price.deltaMinor,r.alternative,r.labels],[null,null,null,[]]);
+    assert.deepEqual(shops.slice(6).map(r=>[r.reminder,r.price.deltaMinor]),[["24h",-1500],["24h",-1500],["24h",null]]);
+    assert.deepEqual(d.items.filter(r=>r.gameId===id(1)).map(r=>r.offer.shopId).sort(),[7,8,9]);
+  }
 });

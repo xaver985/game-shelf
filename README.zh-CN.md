@@ -4,7 +4,7 @@
 
 GameShelf 是一个自托管的 MCP 服务器。它能在一次对话里帮你查 Steam 游戏库、对照 [IsThereAnyDeal](https://isthereanydeal.com/)（ITAD）收藏，再从两份愿望单里找出值得关注的折扣。
 
-每个实例只供一人使用。1.5.1 默认提供 15 个只读工具，托管 Worker 显式开启历史后共 18 个。工具不会修改你的收藏或愿望单，也不会下单。
+每个实例只供一人使用。1.5.2 默认提供 15 个只读工具，托管 Worker 显式开启历史后共 18 个。工具不会修改你的收藏或愿望单，也不会下单。
 
 ## 可以这样问
 
@@ -153,13 +153,15 @@ MCP 客户端和 ITAD 应用各有一个回调地址。下表以 `games.example.
 4. 漏价、跨午夜采集或匹配不明都不能证明免费或优惠结束。结合 `sourceCoverage`、`historyCoverage`、报价可比性和消息解释。旧包未登记时历史覆盖保持未知，核验后才可补登记。即使价格证据完整，旧版非空 Steam 库缺少应用轨迹时，库变化归因仍可能未知。同期有独立依据的收藏或订阅变化仍可列出。单纯目录改指不能认定为持有变化。
 5. 标价差 `price.deltaMinor` 与含税费差 `price.totalDeltaMinor` 分开看，负数表示降低。核对店铺、版次、平台、激活、券码、许可和续费条件。临期提醒也可能来自未变价的商品。`not_found` 只能表示未发现。本体、订阅或未兑换副本都不能证明拥有所有版次和 DLC。缺少独立校验时，购买资格保持未知或受阻。历史页不能确认当前可购，购买前仍需核实。
 
+当天采集不完整时，在 `snapshot_status` 的 `latestAttempt.prices` 查看 `activeQuoteGames`、`inactiveOnlyGames`、`noOfferGames`、`unknownGames`，分别统计采样时有有效报价、仅有非活动报价、明确空报价和覆盖未知的游戏数。来源明确返回 `deals: []` 才能记为该次没有报价。缺行仍是未知，未发售或订阅制也不例外。至少两轮已登记、末轮已登记且有可用价格表，查询无冲突时，`missingInEveryRegisteredAttempt` 统计每个已登记轮次都缺行的游戏数。用 `daily_snapshot` 的 `view: "latest"` 分页查看 `issues` 中的 `missing_in_every_registered_attempt`。不可借用其他地区、实时价格或其他轮次填补缺口。
+
 [Worker 模式、升级预检与回滚](docs/history-release.zh-CN.md) · [离线夹具配置](history.example.json)。历史功能和 Cron 默认关闭。获准后按[部署清单](history.example.env)管理 08:45 定时采集，启用有界等待，并回收当前修订中超过 30 个北京自然日窗口的已确认记录。停采时仍须完整保留其他任务。可运行 `node --test test/worker-history.test.mjs` 离线预演。获准上线后，先核对 D1 结构、单用户 Access 和已保存的 Steam、ITAD 设置。首次符合条件的事件可以建立新的账户修订。可选北京时间 08:45 采集，不能保证 09:00 前发布。切换模式后请重新连接客户端。
 
 ## 常见问题
 
 **可以用中文名查游戏吗？** 可以。比如输入“星露谷物语”或“《星露谷物語》”都能查找 Stardew Valley。名称搜索和查重会处理书名号与全角数字。对于[译名表](src/title-aliases.mjs)收录的名称，必要时还会向 Steam 和 ITAD 补查一次英文名。`aliasMatch` 表示英文名完全匹配。若补查失败，已有结果会标记 `aliasUnavailable`。未收录的译名仍可尝试原名或 Steam App ID。例如，用 `check_ownership` 查询 `{"appIds":[413150]}` 就能直接核对《星露谷物语》的记录。搜索为空不能证明没有买过。
 
-**为什么看不到 `giveaways`？** 1.5.1 的 15 个基础工具包含限免查询。先确认客户端连到升级后的服务，再刷新工具列表。刷新后可能要等一会儿。
+**为什么看不到 `giveaways`？** 1.5.2 的 15 个基础工具包含限免查询。先确认客户端连到升级后的服务，再刷新工具列表。刷新后可能要等一会儿。
 
 **为什么这一页为空，却还有下一页？** `waitlist_deals` 先取一页再筛选。`wishlist_deals` 先把符合价格条件的游戏排序，再逐页检查评分等详情。每次最多检查 20 款的详情。只要 `nextOffset` 不是 `null`，就可以把它作为下一次的 `offset`，其余筛选条件保持不变。翻阅 `wishlist_deals` 时建议同时传回 `snapshotId`。如果收到 `restartRequired`，请去掉 `offset` 和 `snapshotId` 重新查询。旧客户端仍可只传 `offset`，但这样无法检查翻页期间清单是否发生变化。
 

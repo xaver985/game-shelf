@@ -2,7 +2,7 @@
 
 [New installation with Deploy to Cloudflare](DEPLOY.md) · [中文](DEPLOY.zh-CN.md)
 
-## Before installing or upgrading 1.5.1
+## Before installing or upgrading 1.5.2
 
 Read [release and recovery](docs/history-release.md) or [中文版](docs/history-release.zh-CN.md). Keep the original key and verify the exact target and current Cron settings. Stop on any invalid revision sequence. The existing deploy commands can change remote data. Run the local copy rehearsal separately. Check the default 15 tools. Optional `HISTORY_MODE=read` enables 18 after Access. Only `daily` accepts scheduled events. A mode alone never installs a trigger. To manage the slot without manual dashboard changes, follow the [inventory procedure](docs/history-release.md#manage-cron-during-deployment). Verify the exact Worker name and include all unrelated schedules for both enable and withdrawal.
 

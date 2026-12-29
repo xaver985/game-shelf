@@ -1,4 +1,4 @@
-# GameShelf MCP 1.5.1 安装、升级与恢复
+# GameShelf MCP 1.5.2 安装、升级与恢复
 
 [English](history-release.md) · [工具示例](../README.zh-CN.md) · [托管安装](../DEPLOY.zh-CN.md) · [手动配置](../ACCESS.md)
 
@@ -46,6 +46,14 @@ HISTORY_OTHER_CRONS='["17 12 * * 1"]'
 如已有可用的定时日志，可查找 `gameshelf.history.scheduled`。字段为 `phase`、`timing`、`status` 和 `maintenance`。`within_minute` 表示目标分钟内的非零偏移。结合所处阶段区分时间校验、缺少配置和档案不可用。已完成也可能来自重复投递。请用 `snapshot_status` 核对当日 `official` 引用和覆盖情况。平台调用成功不代表采集成功，分析时间戳也不能单独证明控制器实际收到的值。
 
 从 1.5.0 升级无需新增迁移、修改 Cron 或开启日志。保留原绑定、模式、等待策略与访问限制。代码回滚到 1.5.0 会恢复严格时间校验，不撤销已发布数据、不补采漏掉的日期，也不需要恢复数据库。
+
+### 从 1.5.1 升级后核对覆盖
+
+沿用原有六项迁移、账户修订、触发器和等待策略。重新连接客户端并从第一页读取，游标包含对整份输出的校验。回退 1.5.1 代码会移除新增统计并恢复原提醒规则。保留数据库，无需补写或重放旧任务。
+
+- 在 `official` 和 `latestAttempt` 中，非空 `prices` 保留原请求统计。`activeQuoteGames` 统计有效行中至少有一条采样时生效报价的游戏，`inactiveOnlyGames` 统计仅有过期或未来报价的游戏，`noOfferGames` 统计明确空数组，`unknownGames` 包含缺行、重复、无效、请求失败和跳过，混有无效报价的行也在此类。四项合计为 `requestedGames`。即使每款都有行，仍须核对 `gaps`、其他来源统计及正式引用。
+- 已核验的旧正式记录计入 `attempts`，补登记后才参与交集。至少两轮已登记、末轮已登记且有可用价格表，查询无冲突时，`latestAttempt.prices.missingInEveryRegisteredAttempt` 统计同一账户修订、同一北京自然日内，每个已登记轮次都请求过且都缺行的游戏。请求失败、某轮未列入清单或明确返回空数组都会中断该游戏的重复缺行判断。统计无法证明未登记的历史完整。用 `daily_snapshot` 的 `view: "latest"` 查看对应标记。缺行日不补发，后续完整轮次只能用本轮证据建立日价。
+- 发售日期、试玩版或订阅标签都无法证明国区报价是否完整。保留可预购商品，仅比较匹配版次和条件的报价。如提供许可或续费信息，到期提醒须有许可，非永久许可还须有续费周期和金额，任何已提供的续费条件也须完整。两项都未提供时，仍可独立显示店铺期限。提醒不代表可购买。
 
 ### 账户、存储与首次投递
 
@@ -95,7 +103,7 @@ npm run history:rehearse -- /path/to/synthetic-copy.sqlite
 2. 验证目标备份和恢复书签。暂停写入并等待在途任务结束。核对迁移、待完成轮次和未登记旧包。先确认 `snapshot_revisions` 是否存在，存在时下方查询结果必须为零。查询失败、异常序号、结构不符或外键问题都应阻止迁移，隔离检查。现有部署命令不会自动执行本地副本预演。
 3. 模板路径通过 `scripts/dispatch.mjs` 顺序应用 D1 迁移。提供 `.env.deploy` 后，托管路径使用 `scripts/deploy.mjs` 和 `schema.sql`。按钮路径忽略该文件。核验两种路径和旧版构建的 dry-run。构建成功不能证明目标正确或数据兼容。省略 dry-run 时这些脚本可能改动远程实例。
 4. 核对默认站点的 15 个原声明和普通读取，再验证已获批模式的 18 个工具。检查账户与授权连续性、D1 结构和配额、读写成本、在途票据及来源限流期限。批准定时写入前先在隔离的目标运行时复验相同流程。本次只验证了模拟绑定。
-5. CI 在推送和 PR 时通过 Node 22 与 `scripts/verify-clean.sh` 检查干净归档。发布作业要求测试成功、推送至原仓库 master 且提交消息严格为 `Release GameShelf MCP v1.5.1`。作业提取 CHANGELOG 首节、核对软件包版本、发布测过的源码归档及摘要。获准后再按项目签名流程协调发布。GitHub 发布状态无法证明线上 Worker 版本。
+5. CI 在推送和 PR 时通过 Node 22 与 `scripts/verify-clean.sh` 检查干净归档。发布作业要求测试成功、推送至原仓库 master 且提交消息严格为 `Release GameShelf MCP v1.5.2`。作业提取 CHANGELOG 首节、核对软件包版本、发布测过的源码归档及摘要。获准后再按项目签名流程协调发布。GitHub 发布状态无法证明线上 Worker 版本。
 
 ```sql
 SELECT count(*) AS invalid_sequences

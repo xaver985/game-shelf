@@ -30,6 +30,43 @@ async function mac(key,value){
   return Array.from(new Uint8Array(signature),n=>n.toString(16).padStart(2,"0")).join("");
 }
 
+// Partition requested IDs at observation time, separately from row counts
+// and purchase eligibility. Never mutate a verified price table.
+function observationPrices(prices){
+  if(!prices)return null;
+  const counts={activeQuoteGames:0,inactiveOnlyGames:0,noOfferGames:0,unknownGames:0};
+  for(const game of prices.games){
+    switch(game.status){
+      case "discounted":case "no_discount":counts.activeQuoteGames++;break;
+      case "inactive_only":counts.inactiveOnlyGames++;break;
+      case "no_offers":counts.noOfferGames++;break;
+      default:counts.unknownGames++;
+    }
+  }
+  return {...prices.coverage,...counts};
+}
+
+// Only registered, authenticated observations of this date and revision.
+// Repeated omissions are still unknown. A failed request or an ID outside
+// a round's list cannot count as another omission.
+function repeatedMissing({recent,rounds}){
+  // The archive also walks a verified legacy winner without a sequence.
+  // It still counts towards attempts, but cannot supply a registration.
+  const registered=rounds.filter(r=>Number.isSafeInteger(r.sequence)&&r.sequence>0);
+  if(registered.length<2||!registered.includes(recent))return;
+  const {prices}=recent.run;
+  if(prices.error&&!prices.batches.some(b=>b.coverage))return;
+  const missing=games=>new Set(games?.filter(g=>g.status==="missing").map(g=>g.gameId));
+  const common=missing(prices.games);
+  for(const row of registered){
+    if(!common.size)break;
+    if(row===recent)continue;
+    const ids=missing(row.run.prices?.games);
+    for(const id of common)if(!ids.has(id))common.delete(id);
+  }
+  return common;
+}
+
 function observation(row,snapshotId,at){
   if(!row)return null;
   const {run,candidate}=row,{attempt}=selectDays(run,[],at);
@@ -39,7 +76,7 @@ function observation(row,snapshotId,at){
   const status=candidate?attempt.state:run.status==="failed"?"failed":"partial";
   return {snapshotId,status,complete:candidate,startedAt:run.startedAt,
     observedAt:attempt.observedAt,finishedAt:run.finishedAt,gaps:attempt.gaps,
-    sources:stats,mapping:mapping??null,prices:run.prices?.coverage??null,
+    sources:stats,mapping:mapping??null,prices:observationPrices(run.prices),
     expectedGames:attempt.listComplete?attempt.expectedGames:null,priceGames:run.prices?attempt.priceGames:null,
     rawOffers:run.prices?attempt.rawOffers:null,failedSource:failedSource??error?.stage??null,failure:error?.code??null};
 }
@@ -58,7 +95,11 @@ function response(query,status){
 function setStatus(base,status){
   base.status=status;
   base.message=messages[status];
-  if(status==="conflict")base.historyCoverage="conflict";
+  if(status==="conflict"){
+    base.historyCoverage="conflict";
+    // Assessment may discover a conflict after the initial date check.
+    delete base.latestAttempt?.prices?.missingInEveryRegisteredAttempt;
+  }
   if(["complete","empty"].includes(status))base.sourceCoverage="confirmed";
   if(["partial","failed"].includes(status))base.sourceCoverage=status;
   return base;
@@ -66,7 +107,7 @@ function setStatus(base,status){
 
 // The archived edition and seller remain visible even when eligibility is
 // unknown. An item with no quote always has null offer and null price.
-function rows(run,report,changes,historical){
+function rows(run,report,changes,historical,repeated){
   const games=new Map(report.games.map(g=>[g.gameId,g]));
   const items=[],changedGames=new Set();
   const counts={...report.counts,changed:0,changedGames:0,unchanged:0,samePrice:0,
@@ -75,7 +116,8 @@ function rows(run,report,changes,historical){
     const {gameId,coverage,issues,ownership}=game;
     const membership=run.list.byGame?.get(gameId);
     return {gameId,steamAppIds:membership?.appIds??[],onWaitlist:membership?.waitlist===true,
-      coverage,gameStatus:statuses.get(gameId)??"unknown",issues,holding:ownership};
+      coverage,gameStatus:statuses.get(gameId)??"unknown",holding:ownership,
+      issues:coverage==="missing"&&repeated?.has(gameId)?[...issues,"missing_in_every_registered_attempt"]:issues};
   }
   const statuses=new Map(run.prices?.games.map(g=>[g.gameId,g.status]));
   for(const e of report.entries){
@@ -154,6 +196,8 @@ async function project(query,target,previous,key,pins,checks,schedule){
     base.latestAttempt=observation(target.recent,id,issued);
   }
   if(target.conflict)return {value:setStatus(base,"conflict")};
+  const repeated=base.latestAttempt?.prices&&repeatedMissing(target);
+  if(repeated)base.latestAttempt.prices.missingInEveryRegisteredAttempt=repeated.size;
   if(statusOnly){
     if(!historical){
       const state=await schedule();
@@ -195,7 +239,7 @@ async function project(query,target,previous,key,pins,checks,schedule){
     base.baselineSnapshotId=await ref(previous);
     base.daysApart=report.baseline.daysApart;
   }
-  const listing=rows(selected.run,report,changes,historical);
+  const listing=rows(selected.run,report,changes,historical,repeated);
   base.counts=listing.counts;
   if(base.historyCoverage==="unknown")base.message="History coverage is unknown. No confirmed change or purchase permission.";
   else if(changes&&!previous)base.message="No earlier official date in the window. Observations only, no inferred new deals.";
